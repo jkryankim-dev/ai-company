@@ -223,6 +223,49 @@ if (ahDates.length) {
   weeklyNote = `주간 병합본(${ad} allhands) 점검 — 공란·누락 ${missW.length}건${missW.length ? `(${missW.join('·')})` : ''}·역방향 ${ghostW.length}건${ghostW.length ? `(${ghostW.join('·')})` : ''}(큐 #118)`;
 }
 
+// 큐 #129(2026-11-30): §6 미인용 오염 탐지 + 감지 결과 미해소 경과 출력. ① 원문 서브섹션이 존재하는데
+// 병합본 해당 서브섹션이 3행 미만·원문 인용 표기('원문 제출:' 등) 부재면 '오염 의심(원문 존재·병합본
+// 미인용)'으로 나열한다(2026-11-26 김기획 도구 호출 파편·박빌드 "어" 사례 — #102②(0행)·#117(원문 부재)
+// 어느 유형에도 미탐지. 원문 존재 + 짧은 본문 = 수집 파편 의심). ② 점검 대상을 직전 세션에서 최근
+// 5영업일 병합본으로 확장하고, 감지 결함은 해소(병합본 정정·편입)될 때까지 스냅숏 등록일 기준 '미해소
+// 경과 N일'로 매일 출력한다(직전 세션만 보면 이전 결함이 출력에서 소멸한다 — 11/25분 오염이 11/27
+// 출력에 없던 사례. 창 이탈(5영업일 초과) 미해소는 이탈 당일 1회 보고 후 추적 종료).
+const sec6Scan = (d) => {
+  const defects = [];
+  const day = seen[d];
+  if (!day || !day.main) return defects;
+  const body = {}, raw = {}, heads = new Set();
+  let h = null;
+  for (const l of fs.readFileSync(path.join(mins, `${d}-standup.md`), 'utf8').split(/\r?\n/)) {
+    if (l.startsWith('## ')) { h = l.slice(3).split(/\s*[(:：]/)[0].trim(); heads.add(h); raw[h] = ''; }
+    else if (h) { if (l.trim()) body[h] = (body[h] || 0) + 1; raw[h] += `${l}\n`; }
+  }
+  const filed = new Set(day.slugs.flatMap(s =>
+    fs.readFileSync(path.join(mins, `${d}-standup-${s}.md`), 'utf8')
+      .split(/\r?\n/).filter(l => /^## [^\s(（:：]/.test(l))
+      .map(l => l.slice(3).split(/\s*[(:：]/)[0].trim()).filter(n => n)));
+  for (const n of filed) {
+    if (!body[n]) defects.push(`${n} 공란(원문 존재)`);
+    else if (body[n] < 3 && !/원문 제출|원문 편입|원본\s*`/.test(raw[n] || ''))
+      defects.push(`${n} 오염 의심(원문 존재·병합본 미인용)`);
+  }
+  for (const n of STAFF) if (heads.has(n) && !filed.has(n)) defects.push(`${n} 역방향(병합본 기재·원문 부재)`);
+  return defects;
+};
+const win5 = sdates.filter(d => seen[d].main).slice(-5);
+const reg6 = (prevSnap && prevSnap.sec6Defects && typeof prevSnap.sec6Defects === 'object' && !Array.isArray(prevSnap.sec6Defects))
+  ? { ...prevSnap.sec6Defects } : {};
+const found6 = {};
+for (const d of win5) for (const f of sec6Scan(d)) found6[`${d} ${f}`] = reg6[`${d} ${f}`] || ktoday;
+const leftWin = Object.keys(reg6).filter(k => !(k in found6) && !win5.includes(k.split(' ')[0]));
+const trackNote = !win5.length
+  ? '5영업일 병합본 점검 대상 부재(큐 #129)'
+  : `최근 5영업일 병합본(${win5[0]}~${win5.at(-1)}) 감지 결함 ${Object.keys(found6).length}건`
+    + (Object.keys(found6).length
+      ? ` — ${Object.entries(found6).map(([k, v]) => `${k}${v === ktoday ? '(금일 발견)' : `(미해소 경과 ${Math.round((Date.parse(`${ktoday}T00:00:00Z`) - Date.parse(`${v}T00:00:00Z`)) / 86400e3)}일)`}`).join(' · ')}`
+      : '(잔여 0 — 전건 해소)')
+    + (leftWin.length ? ` · 점검 창 이탈 미해소 ${leftWin.length}건(추적 종료 — ${leftWin.map(k => k.split(' ')[1] || k).join('·')})` : '');
+
 // ---- 7. 열린 이슈 전문 덤프 (org/issues-open.md — 큐 #81②, 2026-11-18) ----
 // 사실 확인 인용용 스냅숏(사규 2·3조 이슈 본문 열람 전제). 배정 정본은 org/assignments.md —
 // 이 파일은 정본 아님(gh 쓰기 불능 기간 운용, approvals#11 대기 — 큐 #87 방향과 동일 전제).
@@ -257,16 +300,20 @@ const props = fs.readFileSync(path.join(ROOT, 'org/proposals.md'), 'utf8');
 const dueQ = [];
 for (const line of props.split(/\r?\n/)) {
   const c = line.split('|').map(s => s.trim());
-  if (!/^\d+$/.test(c[1] || '') || !/^\d{4}-\d{2}-\d{2}$/.test(c[5] || '') || c[6]) continue;
-  if (ktoday >= c[5]) dueQ.push(`#${c[1]}`);
+  // 큐 #137(2026-11-30): 기한칸 선행 날짜 추출 — 주석 병기 기한칸("YYYY-MM-DD(일·무세션 — #121 준용
+  // 표기)" 등)도 버킷에 포함한다. 종전 순수 날짜 정규식으로 #122~#136 15행이 dueQ·pendQ 양쪽에서 누락.
+  const d = (c[5] || '').match(/\d{4}-\d{2}-\d{2}/);
+  if (!/^\d+$/.test(c[1] || '') || !d || c[6]) continue;
+  if (ktoday >= d[0]) dueQ.push(`#${c[1]}`);
 }
 // 큐 #96(2026-11-23): 기한 미도래 무판정 행(번호·기한)도 나열해 판정칸 공란 전체를 1회 출력으로
 // 제공(일일 수동 보충 폐지 — analyst.md 2026-11-20 조항의 출력 원천).
 const pendQ = [];
 for (const line of props.split(/\r?\n/)) {
   const c = line.split('|').map(s => s.trim());
-  if (!/^\d+$/.test(c[1] || '') || !/^\d{4}-\d{2}-\d{2}$/.test(c[5] || '') || c[6]) continue;
-  if (ktoday < c[5]) pendQ.push(`#${c[1]}(기한 ${c[5].slice(5)})`);
+  const d = (c[5] || '').match(/\d{4}-\d{2}-\d{2}/); // 큐 #137: 주석 병기 기한칸 선행 날짜 추출
+  if (!/^\d+$/.test(c[1] || '') || !d || c[6]) continue;
+  if (ktoday < d[0]) pendQ.push(`#${c[1]}(기한 ${d[0].slice(5)})`);
 }
 // 큐 #97②(2026-11-23): approvals #14 상주 표기 '직전 재상신 실행일'(#97①) 경과 탐지 — 주 1회
 // 규정(7일) 초과 시 1행. 표기 부재도 1행으로 드러낸다(원천 결측 감지 — ops-env.md §4 '0건=경로 의심' 준용).
@@ -291,6 +338,44 @@ const synthNote = (sdates.length ? `직전 종합절(${sdates.at(-1)}) ` : '직�
 const rule3Note = dueQ.length
   ? `규칙 3 요건 성립(기한 경과+판정칸 공란) ${dueQ.length}건(${dueQ.join('·')}) — 자체 채택 발동 대상(큐 #108①)`
   : `규칙 3 요건 성립 0건(큐 #108①)`;
+// 큐 #131②(2026-11-30): 채택(규칙 3 자체 채택 포함) 행의 1세트 기입(운영 규칙 9) 역방향 감지 — 판정칸에
+// '채택' 표기가 있는 행 중 편입칸이 공란/'미편입'이거나 갱신 로그('- YYYY-MM-DD:'·'갱신:' 행,
+// #N~#M 범위 확장)에 해당 번호가 0건인 행을 나열한다(#122 '로그↔배정표 부재'의 역방향 — 판정칸·배정표
+// 있음 ↔ 로그·편입칸 부재). 로그 접기 연속행(줄바꿈 분산)의 번호는 미집계 한계.
+const logNums = new Set();
+for (const line of props.split(/\r?\n/)) {
+  if (!/^(?:- \d{4}-\d{2}-\d{2}:|갱신: )/.test(line)) continue;
+  for (const m of line.matchAll(/#(\d+)(?:~#?(\d+))?/g)) {
+    for (let i = Number(m[1]); i <= Number(m[2] ?? m[1]); i += 1) logNums.add(String(i));
+  }
+}
+const brokenSet = [];
+for (const line of props.split(/\r?\n/)) {
+  const c = line.split('|').map(s => s.trim());
+  if (!/^\d+$/.test(c[1] || '') || !/채택/.test(c[6] || '')) continue;
+  if (!c[7] || c[7] === '미편입' || !logNums.has(c[1])) brokenSet.push(`#${c[1]}`);
+}
+const setNote = brokenSet.length
+  ? `채택 행 1세트 기입 미완 ${brokenSet.length}건(${brokenSet.join('·')}) — 운영 규칙 9(큐 #131②)`
+  : `채택 행 1세트 기입 미완 0건 — 운영 규칙 9(큐 #131②)`;
+// 큐 #122②(2026-11-30): 갱신 로그↔배정 표 정합(정방향 — #131②와 쌍방) — 최근 7일 배정표 갱신 로그
+// 행에 '행 신설' 기술이 있는데 표(| 시작 행)에 해당 큐 번호가 부재하면 나열한다. 세션 단절 시
+// 파생 기록(로그)만 저장되고 정본(표 행)이 유실된 구조(11/23 #91 사례)를 다음 날 실행에서 발견.
+// 번호는 '큐 #N' 인접 목록만 대상 — '10/9 #14 선례' 식 인용('큐' 부재)은 신설 주장이 아니라 제외.
+const asgRows = asg.split(/\r?\n/).filter(l => l.startsWith('|')).join('\n');
+const lostRows = [];
+for (const line of asg.split(/\r?\n/)) {
+  const dm = line.match(/^- (\d{4}-\d{2}-\d{2}):/);
+  if (!dm) continue;
+  const days = Math.round((Date.parse(`${ktoday}T00:00:00Z`) - Date.parse(`${dm[1]}T00:00:00Z`)) / 86400e3);
+  if (days < 0 || days > 7 || !line.includes('행 신설')) continue;
+  const nums = [...line.matchAll(/큐\s*(#\d+(?:\s*[·~]\s*#\d+)*)/g)]
+    .flatMap(m => m[1].split(/[·~]/)).map(s => s.trim().replace('#', ''));
+  for (const n of nums) if (!new RegExp(`#${n}(?![0-9])`).test(asgRows)) lostRows.push(`#${n}`);
+}
+const lostNote = lostRows.length
+  ? `갱신 로그 '행 신설'↔배정 표 행 부재 ${lostRows.length}건(${lostRows.join('·')})(큐 #122②)`
+  : `갱신 로그 '행 신설'↔배정 표 정합 불일치 0건(최근 7일 — 큐 #122②)`;
 // 큐 #116(2026-11-26): '대표 전용 대기 전제 무변경 확인' — approvals #14 등록 팁 대비 미병합
 // 증감(행 파싱+merge-base)·APP_REPO 빈값 여부를 매일 자동 실측한다. 근거: 대기 전제 4종(QA 판정·
 // APP_REPO·미병합 스택·401)을 매 세션 수동 재실측하는 비용이 값 무변경과 무관하게 상수인 문제
@@ -341,9 +426,17 @@ if (openList) {
     else mismatch.push(`#${g.number} 정본 ${a.name}↔담당:없음`);
   }
 }
+// 큐 #130(2026-11-30): §8 담당 불일치(#85) 출력의 구조 분류 — '정본 종결↔open'(이슈 종결 처리는
+// gh 쓰기 전제 — approvals#11 대기)과 '정본 담당 기재↔담당:없음'(배정표 헤더 명시 인용본 구조 —
+// 정본 기준 정상)은 해소 불가 항목이 매일 '불일치'로 재생산되는 구조 항목이라 1행 요약으로 묶고,
+// 실질 불일치(정본 행 부재 등 배정 변경 미반영)만 상세 나열한다(신호/잡음 분리 — #85 이행 후
+// 8건이 7영업일 무변동 재생산된 구조. 실질 결함이 같은 8건에 묻히는 것을 방지).
+const structMismatch = mismatch.filter(x => x.includes('정본 종결↔open') || /↔담당:없음$/.test(x));
+const mismatchReal = mismatch.filter(x => !(x.includes('정본 종결↔open') || /↔담당:없음$/.test(x)));
 const assignNote = openList
-  ? cmp(`배정표↔열린 이슈 담당 불일치(큐 #85)`, mismatch, 'mismatch')
-  : '배정표↔열린 이슈 담당 불일치 측정 불가(REST 조회 실패 — 큐 #85)';
+  ? `배정표↔열린 이슈 담당 불일치(큐 #85) — gh 쓰기 대기·인용본 등 구조 ${structMismatch.length}건(상세 생략) · `
+    + cmp('실질 불일치', mismatchReal, 'mismatchReal')
+  : '배정표↔열린 이슈 담당 불일치 측정 불능(REST 조회 실패 — 큐 #85)';
 
 // ---- 8b. 마찰보고·주간결과 '다음 세션 큐 접수' 예고 미접수 감지 (org/proposals.md 큐 #98, 2026-11-23) ----
 // 직전 영업일(두 보고서 유형 파일이 존재하는 직전 날짜) 보고서에 '(차기|다음|M/D) 세션 … 접수' 예고가
@@ -380,7 +473,8 @@ else {
 fs.writeFileSync(snapFile, JSON.stringify({
   date: ktoday,
   over, bad: badState, dueQ, pendQ, unmergedTips: unmerged,
-  // REST 실패 시 mismatch=[]는 측정 부재 — 스냅숏은 직전 실측값을 유지(다음 실행 대비 보존)
-  mismatch: openList ? mismatch : (prevSnap && Array.isArray(prevSnap.mismatch) ? prevSnap.mismatch : []),
+  sec6Defects: found6, // 큐 #129: 결함 시그니처(날짜+유형+이름) → 최초 감지일(해소 시 소거)
+  // REST 실패 시 mismatchReal=[]는 측정 부재 — 스냅숏은 직전 실측값을 유지(다음 실행 대비 보존)
+  mismatchReal: openList ? mismatchReal : (prevSnap && Array.isArray(prevSnap.mismatchReal) ? prevSnap.mismatchReal : []),
 }));
-console.log(`${stamp} 실측: inbox/pending ${inboxNote}, ${commitNote}, console-input.md 붙여넣기 칸 ${consoleNote}, ${restNote}, ${waitNote}, ${badNote}, ${standupNote}, ${weeklyNote}, ${dumpNote}, ${synthNote}, ${rule3Note}, ${assignNote}, ${premiseNote}, ${promiseNote}`);
+console.log(`${stamp} 실측: inbox/pending ${inboxNote}, ${commitNote}, console-input.md 붙여넣기 칸 ${consoleNote}, ${restNote}, ${waitNote}, ${badNote}, ${standupNote}, ${weeklyNote}, ${trackNote}, ${dumpNote}, ${synthNote}, ${rule3Note}, ${setNote}, ${lostNote}, ${assignNote}, ${premiseNote}, ${promiseNote}`);
