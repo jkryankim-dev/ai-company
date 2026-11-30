@@ -6,6 +6,10 @@
 //   최소값, #12 '2026-08-19(구 #1)·2026-08-26(구 #7)' 방식)에서 종료일 인자까지의 일수.
 //   approvals 표 '대기' 열(2026-10-27 ADR 0010 이행으로 폐지 — 폐지 전 값도 미갱신 과거값이었다)을
 //   대체하는 재계산값이다. 칼럼 폐지에 맞춰 파서 열 위치를 조정했다(2026-10-27 남기록).
+// 2026-11-30 확장(큐 #132 — 2026-11-30 자체 채택 이행: 정지표): 집계 창 검증 1행. 시작일 인자를
+//   metrics/weekly.json weeks 최신 행 range와 대조해 수기 창 계산 오기를 출력으로 잡는다
+//   (11/26 -54 오기 — analyst.md 마감 규칙 2026-11-27 조항의 스크립트 몫). 마감 전 주간은 최신 행이
+//   직전 마감주라 '최신 행 종료일+1일(월요일)' 시작 창도 '인용'으로 본다(W15 행 부재 시 기준 = W14 종료일).
 //
 // 원천: runtime/logs/scheduler.log — 각 세션 '…시작 (YYYY-MM-DD)' 행 아래 종료 시
 //   '…완료. 호출 사용량: {"직원키":호출수,…}' 행(runtime/meeting.mjs:106). JSON 행에 날짜가
@@ -54,6 +58,25 @@ const counts = Object.values(perEmployee);
 const uniform = counts.length > 0 && counts.every((v) => v === counts[0]);
 const total = counts.reduce((a, b) => a + b, 0);
 const baseline = employees * 7; // 주 7세션 전제 기준선(metrics/quota-increment-note.md)
+
+// 큐 #132(2026-11-30): 집계 창 검증 — weekly.json weeks 최신 행 대조(수기 창 계산 금지, 마감 규칙).
+// range 규격 'YYYY-MM-DD ~ MM-DD'(종료일 무연도)이라 종료일 연도는 시작일에서 보완한다(연말 주간
+// 대비 종료 월이 시작 월보다 작으면 +1년).
+const wRange = String((JSON.parse(readFileSync(new URL('../metrics/weekly.json', import.meta.url), 'utf8')).weeks ?? []).at(-1)?.range ?? '');
+const wSplit = wRange.split('~').map(s => s.trim());
+const wStart = (wSplit[0].match(/\d{4}-\d{2}-\d{2}/) || [])[0];
+let wEnd;
+if (wStart && wSplit[1]) {
+  const md = wSplit[1].match(/(\d{2})-(\d{2})/);
+  if (md) {
+    const y = Number(md[1]) < Number(wStart.slice(5, 7)) ? Number(wStart.slice(0, 4)) + 1 : Number(wStart.slice(0, 4));
+    wEnd = `${y}-${md[1]}-${md[2]}`;
+  }
+}
+const wNext = wEnd ? new Date(Date.parse(wEnd) + 86400000).toISOString().slice(0, 10) : undefined;
+console.log(start === wStart || start === wNext
+  ? `창 = weeks.range 최신 행 인용(${wRange || '행 부재'})`
+  : `창 불일치(weeks 시작일 ${wStart ?? '확인 불가'}) — 인자 ${start}(큐 #132)`);
 
 console.log(`집계 범위: ${start} ~ ${end} (weekly.json quota 몫 기입 양식)`);
 console.log(`sessions_completed: ${week.length}`);
