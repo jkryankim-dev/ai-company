@@ -54,6 +54,11 @@
   ① SDK 최신성 pub.dev 조회·AdMob 광고 ID 고지 요건 근거표 작성(웹조회 — data-safety-draft.md 광고 ID
   답항(#6-기술 확정 대기분)의 근거 보강, APP_REPO 불요). 병합 매니페스트 AD_ID 실물 발췌·답항 확정만
   APP_REPO 빌드 산출물 후. ① 실행 배정은 종합자 몫.
+- **선행 과업 ① 실행 결과(2026-12-02 실측, 박빌드 — 큐 #146 자체 채택 이행)**: SDK 최신성 pub.dev 조회 완료.
+  출처: pub.dev API `/api/packages/google_mobile_ads`(2026-12-02 조회, HTTP 200, curl).
+  요점: **최신 9.2.0(공개 2026-10-21)** — context.md 기준 ^9.1.0(공개 2026-08-11)은 최신이 아님(마이너
+  1단계 뒤짐, ^범위 내라 pubspec 수정 없이 `flutter pub upgrade`로 도달 가능). 광고 ID 고지 요건 근거표
+  작성은 선행 과업 ①의 나머지 몫으로 잔여(APP_REPO 불요 — 별점 접수 필요). AD_ID 실물 확인은 APP_REPO 후.
 
 ### #7 개인정보처리방침 + 콘텐츠 등급 (오운영) — **전제 변화 반영 필요**
 - **목적**: 미확인 등록정보를 대표가 바로 처리할 수 있게 재료를 정리한다
@@ -76,6 +81,11 @@
   ① 구글 현재 targetSdk 요건 웹조회값·출처 URL 확보(완료 조건 1항의 웹조회 절반 — APP_REPO 불요)이며
   ② 검증 스크립트 verify-release.sh(dry-run 포함, QA 통과 10/12)도 이미 선행 완료 상태다.
   잔여(build.gradle 실측 대조·AAB 빌드·서명·R8 확인)는 전부 APP_REPO 후. 웹조회 ① 실행 배정은 종합자 몫.
+- **선행 과업 ① 실행 결과(2026-12-02 실측, 박빌드 — 큐 #146 자체 채택 이행)**: targetSdk 요건 웹조회 완료.
+  출처: developer.android.com/google/play/requirements/target-sdk(2026-12-02 조회, HTTP 200, curl).
+  요점: **2026-08-31부터 신규 앱·업데이트는 Android 16(API 36) 이상 필수**(Wear OS·Automotive는 35,
+  TV·XR은 34 예외). 기존 앱이 신규 사용자에게 노출 유지는 Android 15(API 35) 이상. API 34 이하는
+  타겟 이하 OS 기기로 노출 제한. 기한(8/31)은 이미 경과 상태 — build.gradle 실측 대조는 APP_REPO 후 잔여.
 
 ---
 
@@ -308,3 +318,6 @@ gh CLI 쓰기는 토큰(approvals#11, 대표 전용) 확보 전 불가(실측). 
   org/proposals.md 큐 #40 채택(2026-10-23 종합)·strategy-marketing.md:37. 산출물
   projects/beads-sort/marketing-4week-plan.md 신설 동반. 배정 정본 org/assignments.md 반나절 행·
   검증 대기 표 신설 동반.
+- 2026-12-02 갱신: 박빌드 — §#5·§#6 선행 과업 ① 웹조회 결과 기입(targetSdk 요건 API 36·
+  google_mobile_ads 최신 9.2.0, 각 출처·조회일 병기). 근거: org/proposals.md 큐 #146 자체 채택
+  (규칙 3 — 기한 12/02 도래 무판정·분류 회사 자체 가능) 이행. §#6 광고 ID 고지 근거표는 잔여.
