@@ -298,13 +298,22 @@ const summSec = sdates.length
 const summErr = /실패|401/.test(summSec);
 const props = fs.readFileSync(path.join(ROOT, 'org/proposals.md'), 'utf8');
 const dueQ = [];
+// 큐 #126(2026-12-02): 상정 목록 정본화 — 태그 나열 행 번호에 제출자·기한 경과일(최고 경과일 우선순위 근거)을
+// 병기한다. dueQ(증감 대조용) 형식은 불변 — 병기분은 dueDetail 별도 배열로만 출력한다(cmp 스냅숏 인공물 방지).
+const dueDetail = [];
 for (const line of props.split(/\r?\n/)) {
   const c = line.split('|').map(s => s.trim());
   // 큐 #137(2026-11-30): 기한칸 선행 날짜 추출 — 주석 병기 기한칸("YYYY-MM-DD(일·무세션 — #121 준용
   // 표기)" 등)도 버킷에 포함한다. 종전 순수 날짜 정규식으로 #122~#136 15행이 dueQ·pendQ 양쪽에서 누락.
   const d = (c[5] || '').match(/\d{4}-\d{2}-\d{2}/);
   if (!/^\d+$/.test(c[1] || '') || !d || c[6]) continue;
-  if (ktoday >= d[0]) dueQ.push(`#${c[1]}`);
+  if (ktoday >= d[0]) {
+    dueQ.push(`#${c[1]}`);
+    dueDetail.push(
+      `#${c[1]}(${c[3] || '제출자 미기재'}·`
+      + `${Math.round((Date.parse(`${ktoday}T00:00:00Z`) - Date.parse(`${d[0]}T00:00:00Z`)) / 86400e3)}일)`,
+    );
+  }
 }
 // 큐 #96(2026-11-23): 기한 미도래 무판정 행(번호·기한)도 나열해 판정칸 공란 전체를 1회 출력으로
 // 제공(일일 수동 보충 폐지 — analyst.md 2026-11-20 조항의 출력 원천).
@@ -335,34 +344,48 @@ const synthNote = (sdates.length ? `직전 종합절(${sdates.at(-1)}) ` : '직�
 // 큐 #108①(2026-11-25): '규칙 3 요건 성립(기한 경과+판정칸 공란)' 태그 — dueQ 집합을 자체 채택
 // 발동 요건 관점으로 상시 노출한다(종합절 오류 유무와 무관 — #84는 오류 감지 조건부 나열).
 // 제출자 발견까지 1~2일 걸리던 규칙 3 발동 지연 처방(2026-11-20 마찰보고 마찰 2).
+// 큐 #126(2026-12-02): 나열을 dueDetail(제출자·기한 경과일 병기)로 확장하고 이 태그를 '재인증 후 첫 종합의
+// 상정·판정 목록 정본'으로 지정(운영 규칙 10) — 회의록·주간요약 나열은 사본. 채널 불능 과도기에는 각 직원
+// 스탠드업 근거 칸이 이 행을 인용한다(usage).
 const rule3Note = dueQ.length
-  ? `규칙 3 요건 성립(기한 경과+판정칸 공란) ${dueQ.length}건(${dueQ.join('·')}) — 자체 채택 발동 대상(큐 #108①)`
+  ? `규칙 3 요건 성립(기한 경과+판정칸 공란) ${dueQ.length}건(${dueDetail.join('·')}) — 자체 채택 발동 대상(큐 #108①)·재인증 후 첫 종합 상정 목록 정본(큐 #126)`
   : `규칙 3 요건 성립 0건(큐 #108①)`;
-// 큐 #131②(2026-11-30): 채택(규칙 3 자체 채택 포함) 행의 1세트 기입(운영 규칙 9) 역방향 감지 — 판정칸에
-// '채택' 표기가 있는 행 중 편입칸이 공란/'미편입'이거나 갱신 로그('- YYYY-MM-DD:'·'갱신:' 행,
-// #N~#M 범위 확장)에 해당 번호가 0건인 행을 나열한다(#122 '로그↔배정표 부재'의 역방향 — 판정칸·배정표
-// 있음 ↔ 로그·편입칸 부재). 로그 접기 연속행(줄바꿈 분산)의 번호는 미집계 한계.
-const logNums = new Set();
+// 큐 #131②(2026-11-30)·#143(2026-12-02): 채택(규칙 3 자체 채택 포함) 행의 1세트 기입(운영 규칙 9)
+// 역방향 감지 — 판정칸에 '채택' 표기가 있는 행('철회' 문언 행 제외) 중 ① 편입칸이 공란/'미편입'이거나
+// ② 갱신 로그('- YYYY-MM-DD:'·'갱신:' 행, #N~#M 범위 확장)에 해당 번호가 0건이거나(#131②) ③ 배정표
+// 표 행에 번호가 부재하면(#143①) 나열한다(#122 '로그↔배정표 부재'의 역방향 — 판정칸·배정표 있음 ↔
+// 로그·편입칸 부재). #143②: 로그 만족 조건은 이행 문언(자체 채택·이행·완료·집행)과 번호가 같은 행으로
+// 한정 — 접수분 로그의 번호만으로는 통과하지 않는다. 로그 접기 연속행(줄바꿈 분산)의 번호는 미집계 한계.
+const asgRows = asg.split(/\r?\n/).filter(l => l.startsWith('|')).join('\n'); // #143① 배정표 표 행(#122②와 공유)
+const implLogNums = new Set();
 for (const line of props.split(/\r?\n/)) {
   if (!/^(?:- \d{4}-\d{2}-\d{2}:|갱신: )/.test(line)) continue;
+  if (!/채택|이행|완료|집행/.test(line)) continue; // 큐 #143②: 이행 문언 행만 인정
   for (const m of line.matchAll(/#(\d+)(?:~#?(\d+))?/g)) {
-    for (let i = Number(m[1]); i <= Number(m[2] ?? m[1]); i += 1) logNums.add(String(i));
+    for (let i = Number(m[1]); i <= Number(m[2] ?? m[1]); i += 1) implLogNums.add(String(i));
   }
 }
 const brokenSet = [];
+// #143① 보강(동일 세션): 배정표 신용은 '큐 #N' 인접 목록만 인정(#122② 준용 — 진단 목록 등 '#N' 단독
+// 인용이 신용으로 집계되는 우회를 막음. 실측: 최초 재실행이 진단 목록 인용으로 일시 0건 관측).
+// 로그 조건은 안건 문언대로 이행 문언+'#N' 같은 행 — 접수분 로그의 '자체 채택·이행 선언' 상투문이
+// 신용으로 집계되는 한계 남음(감지는 편입칸·배정표 조건이 보완). 운용: 감시 출력의 진단 번호 목록은
+// '#' 없이 기재한다(기록이 감시를 무력화하지 않게).
+const asgNums = new Set();
+for (const m of asgRows.matchAll(/큐\s*(#\d+(?:\s*[·~]\s*#\d+)*)/g))
+  for (const t of m[1].split(/[·~]/)) asgNums.add(t.trim().replace('#', ''));
 for (const line of props.split(/\r?\n/)) {
   const c = line.split('|').map(s => s.trim());
-  if (!/^\d+$/.test(c[1] || '') || !/채택/.test(c[6] || '')) continue;
-  if (!c[7] || c[7] === '미편입' || !logNums.has(c[1])) brokenSet.push(`#${c[1]}`);
+  if (!/^\d+$/.test(c[1] || '') || !/채택/.test(c[6] || '') || /철회/.test(c[6] || '')) continue;
+  if (!c[7] || c[7] === '미편입' || !implLogNums.has(c[1]) || !asgNums.has(c[1])) brokenSet.push(`#${c[1]}`);
 }
 const setNote = brokenSet.length
-  ? `채택 행 1세트 기입 미완 ${brokenSet.length}건(${brokenSet.join('·')}) — 운영 규칙 9(큐 #131②)`
-  : `채택 행 1세트 기입 미완 0건 — 운영 규칙 9(큐 #131②)`;
+  ? `채택 행 1세트 기입 미완 ${brokenSet.length}건(${brokenSet.join('·')}) — 운영 규칙 9(큐 #131②·#143)`
+  : `채택 행 1세트 기입 미완 0건 — 운영 규칙 9(큐 #131②·#143)`;
 // 큐 #122②(2026-11-30): 갱신 로그↔배정 표 정합(정방향 — #131②와 쌍방) — 최근 7일 배정표 갱신 로그
 // 행에 '행 신설' 기술이 있는데 표(| 시작 행)에 해당 큐 번호가 부재하면 나열한다. 세션 단절 시
 // 파생 기록(로그)만 저장되고 정본(표 행)이 유실된 구조(11/23 #91 사례)를 다음 날 실행에서 발견.
 // 번호는 '큐 #N' 인접 목록만 대상 — '10/9 #14 선례' 식 인용('큐' 부재)은 신설 주장이 아니라 제외.
-const asgRows = asg.split(/\r?\n/).filter(l => l.startsWith('|')).join('\n');
 const lostRows = [];
 for (const line of asg.split(/\r?\n/)) {
   const dm = line.match(/^- (\d{4}-\d{2}-\d{2}):/);
