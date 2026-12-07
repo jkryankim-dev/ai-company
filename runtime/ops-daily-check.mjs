@@ -19,6 +19,9 @@
 //   팁 증감 + APP_REPO 빈값 여부) 항 추가(아래 §8).
 // 2026-11-26 큐 #117·#118 자체 채택 이행: §6 병합본 역방향(병합본 기재·원문 부재) 탐지 + 점검 대상
 //   주간 병합본(allhands — 원문 주간결과 개인 파일) 확장.
+// 2026-12-07 큐 #138②·#139·#140 자체 채택 이행: §8 '판정 시 확정 무판정 최장 경과(행 번호·N영업일)'
+//   상시 노출(#138②)·'규칙 3 요건 성립' 태그 나열에 종점 '요일·시각'+세션 창구 대비 '선행/후행' 병기
+//   (#139)·'발행 대기 전제 무변경 확인'(앱 버전·비공개 테스트 상태·approvals #13 — #140①) 추가.
 // 이전 REST 측정값은 runtime/state/ops-daily.json(gitignore)에 보관해 무변동/변동을 판정한다.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -309,9 +312,17 @@ for (const line of props.split(/\r?\n/)) {
   if (!/^\d+$/.test(c[1] || '') || !d || c[6]) continue;
   if (ktoday >= d[0]) {
     dueQ.push(`#${c[1]}`);
+    // 큐 #139(2026-12-07): 종점 '요일·시각'과 금일 세션 창구(09:00) 대비 '선행/후행' 병기 — 당일/익일
+    // 집행 판단의 근거 데이터를 출력 1행으로 표준화(2026-11-27 마찰보고-서카피 마찰 2). 시각은 기한칸
+    // '종점 M/D HH:MM' 병기행만 실측 — 접수 시각 원천이 표에 없는 행은 '시각 미기재'(#104 판정 전 독립 적용).
+    const wd = ['일', '월', '화', '수', '목', '금', '토'][new Date(`${d[0]}T00:00:00Z`).getUTCDay()];
+    const tm = (c[5] || '').match(/종점\s*\d{1,2}\/\d{1,2}\s*(\d{1,2}:\d{2})/);
+    const rel = d[0] < ktoday ? '후행' : d[0] > ktoday ? '선행'
+      : tm ? (tm[1].padStart(5, '0') < '09:00' ? '선행' : '후행') : '당일(시각 미기재)';
     dueDetail.push(
       `#${c[1]}(${c[3] || '제출자 미기재'}·`
-      + `${Math.round((Date.parse(`${ktoday}T00:00:00Z`) - Date.parse(`${d[0]}T00:00:00Z`)) / 86400e3)}일)`,
+      + `${Math.round((Date.parse(`${ktoday}T00:00:00Z`) - Date.parse(`${d[0]}T00:00:00Z`)) / 86400e3)}일`
+      + `·종점 ${d[0].slice(5)}(${wd}) ${tm ? tm[1] : '시각 미기재'}·${rel})`,
     );
   }
 }
@@ -350,6 +361,29 @@ const synthNote = (sdates.length ? `직전 종합절(${sdates.at(-1)}) ` : '직�
 const rule3Note = dueQ.length
   ? `규칙 3 요건 성립(기한 경과+판정칸 공란) ${dueQ.length}건(${dueDetail.join('·')}) — 자체 채택 발동 대상(큐 #108①)·재인증 후 첫 종합 상정 목록 정본(큐 #126)`
   : `규칙 3 요건 성립 0건(큐 #108①)`;
+// 큐 #138②(2026-12-07): '판정 시 확정 무판정 최장 경과(행 번호·N영업일)' 상시 노출 — 행내 분류에
+// '판정 시 확정'이 있는 무판정 행은 규칙 3 탈출로가 없어 대기가 유일하다(2026-11-27 마찰보고-서카피
+// 마찰 1). 이관 경로(#138① — 판정 시 확정 대기) 성립 전까지 최장 경과를 매일 1행으로 드러낸다.
+// 영업일 = 기한일 다음 날~금일 평일 수(주말 제외 — 스탠드업 '평일 uniq' 산식 준용).
+const bizDays = (from, to) => {
+  let n = 0;
+  for (let t = Date.parse(`${from}T00:00:00Z`) + 86400e3; t <= Date.parse(`${to}T00:00:00Z`); t += 86400e3) {
+    const w = new Date(t).getUTCDay();
+    if (w !== 0 && w !== 6) n += 1;
+  }
+  return n;
+};
+const deferQ = [];
+for (const line of props.split(/\r?\n/)) {
+  const c = line.split('|').map(s => s.trim());
+  const d = (c[5] || '').match(/\d{4}-\d{2}-\d{2}/); // 큐 #137 준용: 주석 병기 기한칸 선행 날짜
+  if (!/^\d+$/.test(c[1] || '') || !d || c[6]) continue;
+  if (ktoday >= d[0] && /판정 시 확정/.test(c[2] || '')) deferQ.push({ n: c[1], b: bizDays(d[0], ktoday) });
+}
+deferQ.sort((x, y) => y.b - x.b);
+const deferNote = deferQ.length
+  ? `판정 시 확정 무판정 최장 경과 #${deferQ[0].n}·${deferQ[0].b}영업일(대상 ${deferQ.length}건 — 큐 #138②)`
+  : `판정 시 확정 무판정 최장 경과 0건(큐 #138②)`;
 // 큐 #131②(2026-11-30)·#143(2026-12-02): 채택(규칙 3 자체 채택 포함) 행의 1세트 기입(운영 규칙 9)
 // 역방향 감지 — 판정칸에 '채택' 표기가 있는 행('철회' 문언 행 제외) 중 ① 편입칸이 공란/'미편입'이거나
 // ② 갱신 로그('- YYYY-MM-DD:'·'갱신:' 행, #N~#M 범위 확장)에 해당 번호가 0건이거나(#131②) ③ 배정표
@@ -426,6 +460,36 @@ const appRepoNote = env.APP_REPO
   ? 'APP_REPO 값 설정(전제 해소 — 착수 가능)'
   : 'APP_REPO 빈값(무변경)';
 const premiseNote = `대표 전용 대기 전제 무변경 확인 — ${tipNote}, ${appRepoNote}(큐 #116)`;
+// 큐 #140①(2026-12-07): '발행 대기 전제 무변경 확인' — 발행 대기 산출물(approvals #13)의 전제 3종
+// (앱 버전 context.md 버전 행·비공개 테스트 상태 closed-test-next-steps.md 최상단 판정행·approvals #13
+// 상태)을 매일 자동 실측한다(#116 '대표 전용 대기 전제'와 동일 구조 — 대상 확장). 무변동 판정은
+// 스냅숏(pubPremise) 대비이며 변동·파싱 실패도 1행으로 드러난다(ops-env.md §4 '0건=경로 의심' 준용).
+// #140②: content-freshness-check.md §1 차기 갱신 트리거가 이 출력의 변동 시점이다(무변동 출력 인용 갈음).
+const ctxVer = fs.readFileSync(path.join(ROOT, 'projects/beads-sort/context.md'), 'utf8')
+  .split(/\r?\n/).find(l => /^\|\s*버전\s*\|/.test(l));
+const ver = ctxVer ? (ctxVer.split('|')[2] || '').trim() : '(버전 행 파싱 불능)';
+const ctsHead = fs.readFileSync(path.join(ROOT, 'projects/beads-sort/closed-test-next-steps.md'), 'utf8')
+  .split(/\r?\n/)[0];
+const ctsM = ctsHead.match(/\/\s*(\d{4}-\d{2}-\d{2})\s*\/\s*\*\*(\S+?)\*\*/);
+const cts = ctsM ? `${ctsM[1]} ${ctsM[2]}행` : `(최상단 판정행 파싱 불능: ${ctsHead.slice(0, 24)}…)`;
+const ap13 = fs.readFileSync(path.join(ROOT, 'org/approvals.md'), 'utf8')
+  .split(/\r?\n/).find(l => /^\|\s*13\s*\|/.test(l)) || '';
+const ap13c = ap13.split('|').map(s => s.trim());
+const ap13d = [...ap13c].reverse().find(x => /^\d{4}-\d{2}-\d{2}$/.test(x)) || '';
+const ap13s = ap13c.at(-2) || '(공란)';
+const ap13Note = !ap13 || !ap13d
+  ? 'approvals #13 행 파싱 불능(형식 변경 의심 — ops-env.md §4 준용)'
+  : ap13s === '대기'
+    ? `approvals #13 대기·무회신 ${Math.round((Date.parse(`${ktoday}T00:00:00Z`) - Date.parse(`${ap13d}T00:00:00Z`)) / 86400e3)}일(상신 ${ap13d})`
+    : `approvals #13 상태 변동('${ap13s}' — 상신 ${ap13d})`;
+const pubPremise = [`앱 버전 ${ver}`, `비공개 테스트 ${cts}`, ap13Note];
+const pubPrev = prevSnap && Array.isArray(prevSnap.pubPremise) ? prevSnap.pubPremise : null;
+const pubDiff = pubPrev ? pubPremise.filter((x, i) => pubPrev[i] !== x) : null;
+const pubNote = pubDiff === null
+  ? `발행 대기 전제 무변경 확인 — ${pubPremise.join(', ')}(스냅숏 기준 없음 — 큐 #140① 첫 회)`
+  : pubDiff.length
+    ? `발행 대기 전제 변동 감지 — ${pubDiff.join(' / ')}(큐 #140① — content-freshness-check 재검토 대상)`
+    : `발행 대기 전제 무변동 — ${pubPremise.join(', ')}(큐 #140①)`;
 const assignByN = {}; // 상단 배정 표만 — '## ' 절(검증 대기 등) 도달 시 중단, 분할 행은 활성 행 우선
 for (const line of asg.split(/\r?\n/)) {
   if (line.startsWith('## ')) break;
@@ -499,5 +563,6 @@ fs.writeFileSync(snapFile, JSON.stringify({
   sec6Defects: found6, // 큐 #129: 결함 시그니처(날짜+유형+이름) → 최초 감지일(해소 시 소거)
   // REST 실패 시 mismatchReal=[]는 측정 부재 — 스냅숏은 직전 실측값을 유지(다음 실행 대비 보존)
   mismatchReal: openList ? mismatchReal : (prevSnap && Array.isArray(prevSnap.mismatchReal) ? prevSnap.mismatchReal : []),
+  pubPremise, // 큐 #140①: 발행 대기 전제 3종(무변동 판정용 — 문자열 순서 고정)
 }));
-console.log(`${stamp} 실측: inbox/pending ${inboxNote}, ${commitNote}, console-input.md 붙여넣기 칸 ${consoleNote}, ${restNote}, ${waitNote}, ${badNote}, ${standupNote}, ${weeklyNote}, ${trackNote}, ${dumpNote}, ${synthNote}, ${rule3Note}, ${setNote}, ${lostNote}, ${assignNote}, ${premiseNote}, ${promiseNote}`);
+console.log(`${stamp} 실측: inbox/pending ${inboxNote}, ${commitNote}, console-input.md 붙여넣기 칸 ${consoleNote}, ${restNote}, ${waitNote}, ${badNote}, ${standupNote}, ${weeklyNote}, ${trackNote}, ${dumpNote}, ${synthNote}, ${rule3Note}, ${deferNote}, ${setNote}, ${lostNote}, ${assignNote}, ${premiseNote}, ${pubNote}, ${promiseNote}`);
