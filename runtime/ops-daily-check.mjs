@@ -190,6 +190,11 @@ else {
     // 실측 대조가 불가하다(2026-11-23 병합본에 8월 시점 보고가 재수록된 사례 — #102②는 역방향 공백).
     ghost = STAFF.filter(n => mainHeads.has(n) && !filed.has(n));
   }
+  // 큐 #141(2026-12-07): '양쪽 부재'(병합본·원문 전부 없음) 결석 나열 — 직전 세션 날짜의 부서 슬러그
+  // 8종(가이드 §1) 대비 섹션 파일(부서 파일·개인별 파일 포함)이 하나도 없는 부서를 나열한다.
+  // 공란(#102②)·역방향(#117)·오염(#118)은 모두 병합본 또는 원문 한쪽 존재를 전제해 양쪽 부재를 못 본다.
+  const SLUGS = ['dev', 'pm', 'ops', 'marketing', 'qa', 'analyst', 'librarian', 'chief-of-staff'];
+  const absent = SLUGS.filter(s => !cur.slugs.some(x => x === s || x.startsWith(s + '-')));
   const lost = [
     ...(cur.main ? [] : ['메인 회의록 부재']),
     ...(missing.length ? [`섹션 미제출 ${missing.join('·')}(직전 세션 제출분)`] : []),
@@ -198,7 +203,8 @@ else {
   standupNote = `직전 세션(${sdates.at(-1)}) 산출물 메인 ${cur.main ? '존재' : '부재'}·섹션 ${cur.slugs.length}부 제출`
     + (lost.length ? ` — 소실 의심: ${lost.join(' / ')}` : '·이상 없음')
     + (cur.main ? `·병합본 공란(원문 존재) ${blank.length}건${blank.length ? ` — ${blank.join('·')}` : ''}(큐 #102②)` : '')
-    + (cur.main ? `·병합본 기재·원문 부재 ${ghost.length}건${ghost.length ? ` — ${ghost.join('·')}` : ''}(내용 검증 불가 — 큐 #117)` : '');
+    + (cur.main ? `·병합본 기재·원문 부재 ${ghost.length}건${ghost.length ? ` — ${ghost.join('·')}` : ''}(내용 검증 불가 — 큐 #117)` : '')
+    + `·섹션 결석 ${absent.length}부${absent.length ? ` — ${absent.join('·')}` : ''}(부서·개인 파일 전부 부재 — 큐 #141)`;
 }
 
 // 큐 #118(2026-11-26): §6 점검 대상 확장 — 주간 단위 병합본. allhands 병합본(-allhands.md)이
