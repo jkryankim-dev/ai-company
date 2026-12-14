@@ -21,7 +21,15 @@
 //   주간 병합본(allhands — 원문 주간결과 개인 파일) 확장.
 // 2026-12-07 큐 #138②·#139·#140 자체 채택 이행: §8 '판정 시 확정 무판정 최장 경과(행 번호·N영업일)'
 //   상시 노출(#138②)·'규칙 3 요건 성립' 태그 나열에 종점 '요일·시각'+세션 창구 대비 '선행/후행' 병기
-//   (#139)·'발행 대기 전제 무변경 확인'(앱 버전·비공개 테스트 상태·approvals #13 — #140①) 추가.
+//   (#139)·'발행 대기 전제 무변동 확인'(앱 버전·비공개 테스트 상태·approvals #13 — #140①) 추가.
+// 2026-12-14 큐 #157 자체 채택 이행: §6 감시 결함 미해소 항목에 해소 기한(감지일+2영업일) 부여·
+//   기한 초과 출력 전환(종합자 블로커칸 상승 대상 표기 — ADR 0015 준용)·창 이탈 미해소 상시 추적
+//   (큐 #129 '이탈 당일 1회 보고 후 추적 종료' 폐지).
+// 2026-12-14 큐 #169·#170 자체 채택 이행: §6 오염 조건 '원문 대비 축소'(병합본 비공란 행수 < 원문의
+//   절반, 원문 6행 이상에서 적용) 추가·§8 dueDetail 나열에 행내 분류(안건문 '분류:' 절 요약) 병기.
+// 2026-12-14 큐 #171① 자체 채택 이행: §5 초과 증감의 '신규 편입'을 신규 도래(상한 도래일이 직전
+//   실행일 이후 — 금번 실행이 첫 관측 기회)/소급 등록(직전 실행일 이전 — 표 반영 지연)으로 분해하고
+//   '해소'를 '판정 해소'로 라벨 전환(제출일 라벨 없는 행·스냅숏 date 부재 시 기존 양식 유지).
 // 이전 REST 측정값은 runtime/state/ops-daily.json(gitignore)에 보관해 무변동/변동을 판정한다.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -122,20 +130,35 @@ for (const line of waitTable) {
 // 로직) 불변 — 출력 양식만. 스냅숏은 runtime/state/ops-daily-snap.json(gitignore)에 보관.
 const snapFile = path.join(ROOT, 'runtime/state/ops-daily-snap.json');
 const prevSnap = fs.existsSync(snapFile) ? JSON.parse(fs.readFileSync(snapFile, 'utf8')) : null;
-const cmp = (label, cur, key) => {
+const cmp = (label, cur, key, overDelta) => {
   const prev = prevSnap && Array.isArray(prevSnap[key]) ? prevSnap[key] : null;
   if (!prev) return `${label} ${cur.length}건 — ${cur.join(' · ')}(스냅숏 기준 없음 — 큐 #99 첫 회)`;
   const added = cur.filter(x => !prev.includes(x));
   const gone = prev.filter(x => !cur.includes(x));
   const stay = cur.length - added.length;
   const parts = [];
-  if (added.length) parts.push(`신규 편입 ${added.length}: ${added.join(' · ')}`);
-  if (gone.length) parts.push(`해소 ${gone.length}: ${gone.join(' · ')}`);
+  // 큐 #171①(2026-12-14): 초과 그룹은 '신규 편입'을 분해한다. 상한 도래일(due=제출+2일)이 직전
+  // 실행일 이후면 신규 도래(금번 실행이 첫 관측 기회), 이전이면 소급 등록(직전 실행에서 이미 초과였어야
+  // 할 행의 지반 표 반영 — 12/8 큐 #121 소급 +23행 사례). 제출일 라벨이 없는 행·스냅숏 date 부재 시
+  // 기존 통합 양식을 유지한다(분류 불능 추정 금지).
+  const dueOf = x => {
+    const m = x.match(/\(제출 (\d{4}-\d{2}-\d{2})\)/);
+    return m ? new Date(Date.parse(`${m[1]}T00:00:00Z`) + 2 * 86400e3).toISOString().slice(0, 10) : null;
+  };
+  if (added.length && overDelta && prevSnap.date) {
+    const fresh = [], back = [];
+    for (const x of added) { const d = dueOf(x); (d && d <= prevSnap.date ? back : fresh).push(x); }
+    if (fresh.length) parts.push(`신규 도래 ${fresh.length}: ${fresh.join(' · ')}`);
+    if (back.length) parts.push(`소급 등록 ${back.length}: ${back.join(' · ')}`);
+  } else if (added.length) {
+    parts.push(`신규 편입 ${added.length}: ${added.join(' · ')}`);
+  }
+  if (gone.length) parts.push(`${overDelta ? '판정 해소' : '해소'} ${gone.length}: ${gone.join(' · ')}`);
   if (stay) parts.push(`잔여 ${stay}건(무변동)`);
   if (!parts.length) parts.push('0건(전일 대비 변화 없음)');
   return `${label} ${cur.length}건 — ${parts.join(' · ')}`;
 };
-const waitNote = cmp('검증 대기 48시간 초과', over, 'over');
+const waitNote = cmp('검증 대기 48시간 초과', over, 'over', true);
 const badNote = cmp('검증 대기 상태값 불일치(큐 #74③)', badState, 'bad');
 
 // ---- 6. 직전 세션 스탠드업 산출물 존재 점검 (org/proposals.md 큐 #32) ----
@@ -238,7 +261,11 @@ if (ahDates.length) {
 // 어느 유형에도 미탐지. 원문 존재 + 짧은 본문 = 수집 파편 의심). ② 점검 대상을 직전 세션에서 최근
 // 5영업일 병합본으로 확장하고, 감지 결함은 해소(병합본 정정·편입)될 때까지 스냅숏 등록일 기준 '미해소
 // 경과 N일'로 매일 출력한다(직전 세션만 보면 이전 결함이 출력에서 소멸한다 — 11/25분 오염이 11/27
-// 출력에 없던 사례. 창 이탈(5영업일 초과) 미해소는 이탈 당일 1회 보고 후 추적 종료).
+// 출력에 없던 사례. 창 이탈(5영업일 초과) 미해소는 이탈 당일 1회 보고 후 추적 종료 — 2026-12-14
+// 큐 #157② 폐지: 이탈 후에도 상시 추적, 아래 still6).
+// 큐 #169(2026-12-14): 오염 조건 추가 — '원문 대비 축소'. 병합본 서브섹션 비공란 행 수가 원문(부서·개인
+// 파일 중 최대)의 절반 미만이면 본문 탈락으로 본다. 3행을 넘는 세션 절단 파편이 #129 문턱(3행 미만+
+// 미인용)을 지나친 경우 대상. 행수가 보존된 재기술 요약본(12/10 §박빌드 사례)은 탐지 밖 — 이행 기록 참조.
 const sec6Scan = (d) => {
   const defects = [];
   const day = seen[d];
@@ -253,10 +280,22 @@ const sec6Scan = (d) => {
     fs.readFileSync(path.join(mins, `${d}-standup-${s}.md`), 'utf8')
       .split(/\r?\n/).filter(l => /^## [^\s(（:：]/.test(l))
       .map(l => l.slice(3).split(/\s*[(:：]/)[0].trim()).filter(n => n)));
+  const srcRows = {};
+  for (const s of day.slugs) {
+    const one = {};
+    let h2 = null;
+    for (const l of fs.readFileSync(path.join(mins, `${d}-standup-${s}.md`), 'utf8').split(/\r?\n/)) {
+      if (/^## [^\s(（:：]/.test(l)) h2 = l.slice(3).split(/\s*[(:：]/)[0].trim();
+      else if (h2 && l.trim()) one[h2] = (one[h2] || 0) + 1;
+    }
+    for (const [n2, r2] of Object.entries(one)) srcRows[n2] = Math.max(srcRows[n2] || 0, r2);
+  }
   for (const n of filed) {
     if (!body[n]) defects.push(`${n} 공란(원문 존재)`);
     else if (body[n] < 3 && !/원문 제출|원문 편입|원본\s*`/.test(raw[n] || ''))
       defects.push(`${n} 오염 의심(원문 존재·병합본 미인용)`);
+    else if (srcRows[n] >= 6 && body[n] * 2 < srcRows[n])
+      defects.push(`${n} 오염 의심(원문 대비 축소·원문 ${srcRows[n]}행↔병합본 ${body[n]}행)`);
   }
   for (const n of STAFF) if (heads.has(n) && !filed.has(n)) defects.push(`${n} 역방향(병합본 기재·원문 부재)`);
   return defects;
@@ -266,14 +305,41 @@ const reg6 = (prevSnap && prevSnap.sec6Defects && typeof prevSnap.sec6Defects ==
   ? { ...prevSnap.sec6Defects } : {};
 const found6 = {};
 for (const d of win5) for (const f of sec6Scan(d)) found6[`${d} ${f}`] = reg6[`${d} ${f}`] || ktoday;
-const leftWin = Object.keys(reg6).filter(k => !(k in found6) && !win5.includes(k.split(' ')[0]));
-const trackNote = !win5.length
+// 큐 #157②(2026-12-14): 창 이탈 미해소의 추적 종료를 폐지 — 이탈 항목(키 날짜가 win5 밖)도 매 실행
+// 근원 병합본(날짜키 파일)을 재스캔해서 여전히 결함이면 잔류시키고 사라졌으면 해소로 소거한다.
+// 추적 종료 조건은 해소뿐이다(12/8 김기획 역방향이 창 이탈 시 미해소인 채로 종료 예정이던 사례).
+const still6 = {};
+for (const [k, v] of Object.entries(reg6)) {
+  if (k in found6 || win5.includes(k.split(' ')[0])) continue; // 창 내 잔여·창 내 해소는 위 산식으로 처리
+  const d6 = k.split(' ')[0];
+  if (sec6Scan(d6).some(f => k === `${d6} ${f}`)) still6[k] = v;
+}
+// 큐 #157①·③(2026-12-14): 미해소 항목에 해소 기한(감지일+2영업일, 토·일 건너뜀 — #138② bizDays 산식
+// 준용)을 부여한다. 기한 도래 후 미해소면 '기한 초과'로 출력을 전환하고 종합자 블로커칸 상승 대상
+// (ADR 0015 준용 — 상승 집행은 종합자 몫)으로 규격만 표기한다.
+const addBiz2 = (from) => {
+  let t = Date.parse(`${from}T00:00:00Z`);
+  for (let left = 2; left > 0;) {
+    t += 86400e3;
+    const w = new Date(t).getUTCDay();
+    if (w !== 0 && w !== 6) left -= 1;
+  }
+  return new Date(t).toISOString().slice(0, 10);
+};
+const kept6 = { ...found6, ...still6 };
+const disp6 = (entries) => entries.map(([k, v]) => {
+  const dl = addBiz2(v);
+  return ktoday > dl
+    ? `${k}(기한 초과 — 해소 기한 ${dl}·종합자 블로커칸 상승 대상)`
+    : `${k}(${v === ktoday ? '금일 발견' : `미해소 경과 ${Math.round((Date.parse(`${ktoday}T00:00:00Z`) - Date.parse(`${v}T00:00:00Z`)) / 86400e3)}일`}·해소 기한 ${dl})`;
+});
+const over6 = Object.values(kept6).filter(v => ktoday > addBiz2(v)).length;
+const trackNote = (!win5.length && !Object.keys(kept6).length)
   ? '5영업일 병합본 점검 대상 부재(큐 #129)'
-  : `최근 5영업일 병합본(${win5[0]}~${win5.at(-1)}) 감지 결함 ${Object.keys(found6).length}건`
-    + (Object.keys(found6).length
-      ? ` — ${Object.entries(found6).map(([k, v]) => `${k}${v === ktoday ? '(금일 발견)' : `(미해소 경과 ${Math.round((Date.parse(`${ktoday}T00:00:00Z`) - Date.parse(`${v}T00:00:00Z`)) / 86400e3)}일)`}`).join(' · ')}`
-      : '(잔여 0 — 전건 해소)')
-    + (leftWin.length ? ` · 점검 창 이탈 미해소 ${leftWin.length}건(추적 종료 — ${leftWin.map(k => k.split(' ')[1] || k).join('·')})` : '');
+  : `최근 5영업일 병합본(${win5.length ? `${win5[0]}~${win5.at(-1)}` : '부재 — 창 이탈 잔여만 존재'}) 감지 결함 ${Object.keys(found6).length}건`
+    + (Object.keys(found6).length ? ` — ${disp6(Object.entries(found6)).join(' · ')}` : '(창 내 잔여 0 — 전건 해소)')
+    + (Object.keys(still6).length ? ` · 창 이탈 미해소 ${Object.keys(still6).length}건 상시 추적 — ${disp6(Object.entries(still6)).join('·')}(큐 #157②)` : '')
+    + `·해소 기한 초과 ${over6}건(종합자 블로커칸 상승 대상 — 큐 #157③)`;
 
 // ---- 7. 열린 이슈 전문 덤프 (org/issues-open.md — 큐 #81②, 2026-11-18) ----
 // 사실 확인 인용용 스냅숏(사규 2·3조 이슈 본문 열람 전제). 배정 정본은 org/assignments.md —
@@ -325,10 +391,16 @@ for (const line of props.split(/\r?\n/)) {
     const tm = (c[5] || '').match(/종점\s*\d{1,2}\/\d{1,2}\s*(\d{1,2}:\d{2})/);
     const rel = d[0] < ktoday ? '후행' : d[0] > ktoday ? '선행'
       : tm ? (tm[1].padStart(5, '0') < '09:00' ? '선행' : '후행') : '당일(시각 미기재)';
+    // 큐 #170(2026-12-14): 행내 분류 병기 — 안건문 '분류:' 절 첫 문장(28자 초과 시 절단)을 넣어
+    // 규칙 3 미발동 사유('판정 시 확정' 등 — 행내 분류)까지 이 태그 인용만으로 증명 가능하게 한다
+    // (운영 규칙 10 usage의 정보 정합. dueQ 본형식은 불변 — 스냅숏 대조 호환 유지).
+    const cls = (c[2] || '').match(/분류\s*[:：]\s*([^.]+)/);
+    const clsTxt = cls ? cls[1].trim().replace(/\s+/g, ' ') : '';
     dueDetail.push(
       `#${c[1]}(${c[3] || '제출자 미기재'}·`
       + `${Math.round((Date.parse(`${ktoday}T00:00:00Z`) - Date.parse(`${d[0]}T00:00:00Z`)) / 86400e3)}일`
-      + `·종점 ${d[0].slice(5)}(${wd}) ${tm ? tm[1] : '시각 미기재'}·${rel})`,
+      + `·종점 ${d[0].slice(5)}(${wd}) ${tm ? tm[1] : '시각 미기재'}·${rel}`
+      + `·${clsTxt ? (clsTxt.length > 28 ? `${clsTxt.slice(0, 28)}…` : clsTxt) : '분류 미기재'})`,
     );
   }
 }
@@ -566,7 +638,7 @@ else {
 fs.writeFileSync(snapFile, JSON.stringify({
   date: ktoday,
   over, bad: badState, dueQ, pendQ, unmergedTips: unmerged,
-  sec6Defects: found6, // 큐 #129: 결함 시그니처(날짜+유형+이름) → 최초 감지일(해소 시 소거)
+  sec6Defects: kept6, // 큐 #129: 결함 시그니처(날짜+유형+이름) → 최초 감지일(해소 시 소거). 큐 #157②: 창 이탈 미해소도 보존
   // REST 실패 시 mismatchReal=[]는 측정 부재 — 스냅숏은 직전 실측값을 유지(다음 실행 대비 보존)
   mismatchReal: openList ? mismatchReal : (prevSnap && Array.isArray(prevSnap.mismatchReal) ? prevSnap.mismatchReal : []),
   pubPremise, // 큐 #140①: 발행 대기 전제 3종(무변동 판정용 — 문자열 순서 고정)
