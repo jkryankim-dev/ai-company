@@ -298,6 +298,21 @@ const sec6Scan = (d) => {
       defects.push(`${n} 오염 의심(원문 대비 축소·원문 ${srcRows[n]}행↔병합본 ${body[n]}행)`);
   }
   for (const n of STAFF) if (heads.has(n) && !filed.has(n)) defects.push(`${n} 역방향(병합본 기재·원문 부재)`);
+  // 큐 #166(2026-12-15): 뼈대 신설 annotation(가이드 §3 14번 — 큐 #152)이 있는 섹션 파일의
+  // 사규 5조 3줄 칸(어제/오늘/블로커)에 '작성 중'이 잔존하면 결함으로 나열한다 — 세션이 ✓로
+  // 기록돼도 실적 갱신 없이 종료된 경우(#129 문턱 3행 미만 아님·#117 원문 부재 아님·#141 양측
+  // 부재 아님 — 전부 미탐지. 12/8·12/11 김기획 사례). 칸 라인 한정은 규칙 문구 인용
+  // ('뼈대(오늘 칸 작성 중) 저장' 등 근거 인용문) 오탐 제거 — 금일 이행 시 실측 정정.
+  for (const s of day.slugs) {
+    const txt = fs.readFileSync(path.join(mins, `${d}-standup-${s}.md`), 'utf8');
+    if (!/뼈대\s*선[작행]|§3 14번/.test(txt)) continue;
+    let h2 = null; const wip = [];
+    for (const l of txt.split(/\r?\n/)) {
+      if (/^## [^\s(（:：]/.test(l)) h2 = l.slice(3).split(/\s*[(:：]/)[0].trim();
+      else if (h2 && /^(어제|오늘|블로커)\s*:/.test(l) && l.includes('작성 중') && !wip.includes(h2)) wip.push(h2);
+    }
+    for (const n of wip) defects.push(`${n} 뼈대 잔존(작성 중 — 가이드 §3 14번)`);
+  }
   return defects;
 };
 const win5 = sdates.filter(d => seen[d].main).slice(-5);
