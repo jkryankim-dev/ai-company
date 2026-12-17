@@ -11,7 +11,7 @@ export const usage = () => budget.calls;
 const APP_DIR = env.APP_REPO || '';
 
 function runClaudeCode(system, prompt, opt) {
-  const { model, forZai, cwd = p(), addDirs = [], timeoutMs = 600000, maxTurns = 40 } = opt;
+  const { model, forZai, cwd = p(), addDirs = [], timeoutMs = 900000, maxTurns = 40 } = opt;
 
   // --- 격리 ---
   // 직원에게는 파일과 셸만 준다. 대표 PC 에 연결된 MCP 커넥터는 절대 물려주지 않는다.
@@ -47,9 +47,12 @@ function runClaudeCode(system, prompt, opt) {
   }
 
   return new Promise((resolve, reject) => {
-    const child = spawn('claude', args, { shell: true, cwd, env: e });
+    // ③ 파편 처방(큐 #154): shell:true 는 셸만 죽고 claude 는 살아남는다(고아 세션). detached 로
+    //    프로세스 그룹을 만들어 타임아웃 시 그룹 전체를 종료한다.
+    const child = spawn('claude', args, { shell: true, cwd, env: e, detached: true });
     let out = '', err = '';
-    const timer = setTimeout(() => { child.kill(); reject(new Error('응답 시간 초과')); }, timeoutMs);
+    const killGroup = () => { try { process.kill(-child.pid, 'SIGTERM'); } catch { child.kill('SIGTERM'); } };
+    const timer = setTimeout(() => { killGroup(); reject(new Error('응답 시간 초과')); }, timeoutMs);
     child.stdout.on('data', d => out += d);
     child.stderr.on('data', d => err += d);
     child.on('error', ex => { clearTimeout(timer); reject(ex); });
@@ -97,7 +100,9 @@ export async function ask(staff, system, prompt, opts = {}) {
     try {
       const text = await askZaiDirect(system, prompt, model);
       log(`  ✓ ${staff.name} (예비 경로, ${((Date.now() - t0) / 1000).toFixed(1)}s)`);
-      return { ok: true, text, degraded: true };
+      // ①·② 파편 처방(큐 #154): 도구 없는 폴백 단문은 수집 대답으로 쓰지 않는다 — ok:false 로
+      //    처리하고 '파편(예비 경로)' 표기를 붙여 기록만 남긴다.
+      return { ok: false, text: `[파편(예비 경로) — 도구 없는 폴백 응답, 수집 대답 미사용]\n${text}`, degraded: true, error: '폴백 단문 응답 — 수집 대답 미사용(큐 #154①②)' };
     } catch (e2) {
       log(`  ✗ ${staff.name} 실패: ${e2.message}`);
       return { ok: false, text: '', error: e2.message };
