@@ -30,6 +30,9 @@
 // 2026-12-14 큐 #171① 자체 채택 이행: §5 초과 증감의 '신규 편입'을 신규 도래(상한 도래일이 직전
 //   실행일 이후 — 금번 실행이 첫 관측 기회)/소급 등록(직전 실행일 이전 — 표 반영 지연)으로 분해하고
 //   '해소'를 '판정 해소'로 라벨 전환(제출일 라벨 없는 행·스냅숏 date 부재 시 기존 양식 유지).
+// 2026-12-21 큐 #191④ 자체 채택 이행: §8 무판정 감소분(전일 스냅숏 대비 소멸 행)의 해소 사유를
+//   사후 원천(proposals.md 해당 행 판정칸)에서 분류해 1행 병기 — 판정칸 기입(채택 등)/폐번(행 부재)/
+//   기타(공란 — 기한·분류 수정 의심). #171① 증감 분해의 §8 확장(집계자 수작업 역추적 폐지).
 // 이전 REST 측정값은 runtime/state/ops-daily.json(gitignore)에 보관해 무변동/변동을 판정한다.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -440,9 +443,26 @@ else {
     ? `직전 묶음 재상신 실행일(${rm[1]}) 경과 ${days}일 — 주 1회 규정 초과(큐 #97②)`
     : `직전 재상신 실행일 ${rm[1]}(${days}일 — 규정 내, 큐 #97②)`;
 }
+// 큐 #191④(2026-12-21): §8 무판정 감소분(전일 스냅숏 대비 소멸 행)의 해소 사유 병기 — #171① 증감
+// 분해의 §8 확장. 사후 원천(proposals.md 해당 행)을 읽어 '판정칸 기입(채택 등)'/'폐번(행 부재)'/
+// '기타(공란 — 기한·분류 수정 의심)'로 분류한다(집계자 수작업 역추적 폐지 — 12/17 3건·12/18 2건 사례).
+const prevDueQ = prevSnap && Array.isArray(prevSnap.dueQ) ? prevSnap.dueQ : null;
+const goneDue = prevDueQ ? prevDueQ.filter(x => !dueQ.includes(x)) : [];
+const goneWhy = q => {
+  const num = q.replace('#', '');
+  const row = props.split(/\r?\n/).find(l => (l.split('|').map(s => s.trim())[1] || '') === num);
+  if (!row) return `${q} — 폐번(행 부재)`;
+  const j = (row.split('|').map(s => s.trim())[6] || '');
+  if (j) { const m = j.match(/채택|보류|반려/); return `${q} — 판정칸 기입(${m ? m[0] : '기타 문구'})`; }
+  return `${q} — 기타(판정칸 공란 — 기한·분류 수정 의심)`;
+};
+const goneNote = !prevDueQ ? '§8 무판정 감소분 스냅숏 기준 없음(큐 #191④ 첫 회)'
+  : goneDue.length ? `§8 무판정 감소분 ${goneDue.length}건 해소 사유: ${goneDue.map(goneWhy).join(' · ')}(큐 #191④)`
+  : '§8 무판정 감소분 0건(직전 실행 대비 — 큐 #191④)';
 const synthNote = (sdates.length ? `직전 종합절(${sdates.at(-1)}) ` : '직전 종합절 부재 ')
   + (summErr ? '오류 감지 — 종합 불능' : '오류 없음')
   + `, ` + cmp(`판정 기한 도래 무판정 큐`, dueQ, 'dueQ')
+  + `, ${goneNote}`
   + `, ` + cmp(`기한 미도래 무판정 큐`, pendQ, 'pendQ')
   + `, ${resentNote}`;
 // 큐 #108①(2026-11-25): '규칙 3 요건 성립(기한 경과+판정칸 공란)' 태그 — dueQ 집합을 자체 채택
