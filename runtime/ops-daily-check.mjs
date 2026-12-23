@@ -33,6 +33,9 @@
 // 2026-12-21 큐 #191④ 자체 채택 이행: §8 무판정 감소분(전일 스냅숏 대비 소멸 행)의 해소 사유를
 //   사후 원천(proposals.md 해당 행 판정칸)에서 분류해 1행 병기 — 판정칸 기입(채택 등)/폐번(행 부재)/
 //   기타(공란 — 기한·분류 수정 의심). #171① 증감 분해의 §8 확장(집계자 수작업 역추적 폐지).
+// 2026-12-23 큐 #201 자체 채택 이행: §5 '검증 대기 금일 등록' 1행 추가 — 제출일=금일 행을 검증 몫
+//   (지정 검증자)과 상태로 병기해 검증자가 상한 도래일 배정표 재실측이 아니라 당일 출력으로 자기
+//   몫을 인지하게 한다(등록일 잔여 의무는 판정[검증 몫]뿐 — 제출 몫[초과 발신]은 미도래).
 // 이전 REST 측정값은 runtime/state/ops-daily.json(gitignore)에 보관해 무변동/변동을 판정한다.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -127,6 +130,22 @@ for (const line of waitTable) {
     over.push(`${label}(제출 ${c[3]})`);
   }
 }
+// ---- 5a. 검증 대기 금일 신규 등록 행 (org/proposals.md 큐 #201, 2026-12-23) ----
+// 제출일=금일 행을 1행으로 나열한다(제출·검증 몫 구분 — 등록일 잔여 의무는 판정[검증 몫]뿐,
+// 제출 몫[초과 발신]은 상한 도래 전이라 미도래). 지정 검증자를 행마다 병기해 검증자가 상한 도래일
+// 배정표 재실측이 아니라 당일 §5 출력으로 자기 몫을 인지하게 한다(#167·#187 등록→인지 지연 폐지).
+const fresh = [];
+for (const line of waitTable) {
+  const c = line.split('|').map(s => s.trim());
+  if (c.length < 5 || !/^\d{4}-\d{2}-\d{2}$/.test(c[3] || '') || c[3] !== ktoday) continue;
+  const judged = /합격|통과|반려/.test(c[4] || '');
+  const who = (c[2] || '').split('(')[0].trim() || '검증자 미기재';
+  const label = c[1].length > 24 ? `${c[1].slice(0, 24)}…` : c[1];
+  fresh.push(`${label}(검증 몫 ${who}·${judged ? '금일 판정 완료' : 'QA 대기'})`);
+}
+const freshNote = fresh.length
+  ? `검증 대기 금일 등록 ${fresh.length}건(잔여 몫=검증[판정] — 제출 몫 미도래, 큐 #201): ${fresh.join(' · ')}`
+  : '검증 대기 금일 등록 0건(큐 #201)';
 // ---- 5b. 감지 그룹 전일 스냅숏 대비 압축 (org/proposals.md 큐 #99, 2026-11-23) ----
 // §5·§8 감지 그룹(초과·상태값 불일치·무판정·담당 불일치)을 직전 실행 스냅숏과 대비해 변화 행만
 // 상세 출력하고 무변동 그룹은 '잔여 N건(무변동)' 1행으로 압축한다. 산식(초과 판정·기한 계산·대조
@@ -399,7 +418,9 @@ for (const line of props.split(/\r?\n/)) {
   // 큐 #137(2026-11-30): 기한칸 선행 날짜 추출 — 주석 병기 기한칸("YYYY-MM-DD(일·무세션 — #121 준용
   // 표기)" 등)도 버킷에 포함한다. 종전 순수 날짜 정규식으로 #122~#136 15행이 dueQ·pendQ 양쪽에서 누락.
   const d = (c[5] || '').match(/\d{4}-\d{2}-\d{2}/);
-  if (!/^\d+$/.test(c[1] || '') || !d || c[6]) continue;
+  // 큐 #77 적용 개시 전제(배정표 2026-12-22 행·운영 규칙 14): 행번호 검증식에 부서 prefix행
+  // (lib-3·dev-2 등 `[a-z]+-숫자`) 포함 — 기존 연번 행 매칭 불변(무회귀 재실측 2026-12-23).
+  if (!/^([a-z]+-)?\d+$/.test(c[1] || '') || !d || c[6]) continue;
   if (ktoday >= d[0]) {
     dueQ.push(`#${c[1]}`);
     // 큐 #139(2026-12-07): 종점 '요일·시각'과 금일 세션 창구(09:00) 대비 '선행/후행' 병기 — 당일/익일
@@ -428,7 +449,9 @@ const pendQ = [];
 for (const line of props.split(/\r?\n/)) {
   const c = line.split('|').map(s => s.trim());
   const d = (c[5] || '').match(/\d{4}-\d{2}-\d{2}/); // 큐 #137: 주석 병기 기한칸 선행 날짜 추출
-  if (!/^\d+$/.test(c[1] || '') || !d || c[6]) continue;
+  // 큐 #77 적용 개시 전제(배정표 2026-12-22 행·운영 규칙 14): 행번호 검증식에 부서 prefix행
+  // (lib-3·dev-2 등 `[a-z]+-숫자`) 포함 — 기존 연번 행 매칭 불변(무회귀 재실측 2026-12-23).
+  if (!/^([a-z]+-)?\d+$/.test(c[1] || '') || !d || c[6]) continue;
   if (ktoday < d[0]) pendQ.push(`#${c[1]}(기한 ${d[0].slice(5)})`);
 }
 // 큐 #97②(2026-11-23): approvals #14 상주 표기 '직전 재상신 실행일'(#97①) 경과 탐지 — 주 1회
@@ -490,7 +513,9 @@ const deferQ = [];
 for (const line of props.split(/\r?\n/)) {
   const c = line.split('|').map(s => s.trim());
   const d = (c[5] || '').match(/\d{4}-\d{2}-\d{2}/); // 큐 #137 준용: 주석 병기 기한칸 선행 날짜
-  if (!/^\d+$/.test(c[1] || '') || !d || c[6]) continue;
+  // 큐 #77 적용 개시 전제(배정표 2026-12-22 행·운영 규칙 14): 행번호 검증식에 부서 prefix행
+  // (lib-3·dev-2 등 `[a-z]+-숫자`) 포함 — 기존 연번 행 매칭 불변(무회귀 재실측 2026-12-23).
+  if (!/^([a-z]+-)?\d+$/.test(c[1] || '') || !d || c[6]) continue;
   if (ktoday >= d[0] && /판정 시 확정/.test(c[2] || '')) deferQ.push({ n: c[1], b: bizDays(d[0], ktoday) });
 }
 deferQ.sort((x, y) => y.b - x.b);
@@ -523,7 +548,7 @@ for (const m of asgRows.matchAll(/큐\s*(#\d+(?:\s*[·~]\s*#\d+)*)/g))
   for (const t of m[1].split(/[·~]/)) asgNums.add(t.trim().replace('#', ''));
 for (const line of props.split(/\r?\n/)) {
   const c = line.split('|').map(s => s.trim());
-  if (!/^\d+$/.test(c[1] || '') || !/채택/.test(c[6] || '') || /철회/.test(c[6] || '')) continue;
+  if (!/^([a-z]+-)?\d+$/.test(c[1] || '') || !/채택/.test(c[6] || '') || /철회/.test(c[6] || '')) continue; // 큐 #77 전제: 부서 prefix행 포함
   if (!c[7] || c[7] === '미편입' || !implLogNums.has(c[1]) || !asgNums.has(c[1])) brokenSet.push(`#${c[1]}`);
 }
 const setNote = brokenSet.length
@@ -678,4 +703,4 @@ fs.writeFileSync(snapFile, JSON.stringify({
   mismatchReal: openList ? mismatchReal : (prevSnap && Array.isArray(prevSnap.mismatchReal) ? prevSnap.mismatchReal : []),
   pubPremise, // 큐 #140①: 발행 대기 전제 3종(무변동 판정용 — 문자열 순서 고정)
 }));
-console.log(`${stamp} 실측: inbox/pending ${inboxNote}, ${commitNote}, console-input.md 붙여넣기 칸 ${consoleNote}, ${restNote}, ${waitNote}, ${badNote}, ${standupNote}, ${weeklyNote}, ${trackNote}, ${dumpNote}, ${synthNote}, ${rule3Note}, ${deferNote}, ${setNote}, ${lostNote}, ${assignNote}, ${premiseNote}, ${pubNote}, ${promiseNote}`);
+console.log(`${stamp} 실측: inbox/pending ${inboxNote}, ${commitNote}, console-input.md 붙여넣기 칸 ${consoleNote}, ${restNote}, ${waitNote}, ${freshNote}, ${badNote}, ${standupNote}, ${weeklyNote}, ${trackNote}, ${dumpNote}, ${synthNote}, ${rule3Note}, ${deferNote}, ${setNote}, ${lostNote}, ${assignNote}, ${premiseNote}, ${pubNote}, ${promiseNote}`);
