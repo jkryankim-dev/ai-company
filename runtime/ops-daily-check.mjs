@@ -36,6 +36,12 @@
 // 2026-12-23 큐 #201 자체 채택 이행: §5 '검증 대기 금일 등록' 1행 추가 — 제출일=금일 행을 검증 몫
 //   (지정 검증자)과 상태로 병기해 검증자가 상한 도래일 배정표 재실측이 아니라 당일 출력으로 자기
 //   몫을 인지하게 한다(등록일 잔여 의무는 판정[검증 몫]뿐 — 제출 몫[초과 발신]은 미도래).
+// 2026-12-24 큐 #188 자체 채택 이행: §6 감지 결함(공란·오염·축소)에 '치환 재료'(원문 파일 경로·원문
+//   비공란 행수·병합본 비공란 행수) 병기 — 치유 세션의 원문 탐색·행수 검증 반복 실측 절감.
+// 2026-12-24 큐 #189 자체 채택 이행: §8c org 공유 표(assignments·proposals) 행 정합성 감지 추가 —
+//   행두 번호 중복·직전 커밋 대비 소실·열 수 불일치(불일치 시 drift 병기).
+// 2026-12-24 큐 #206 자체 채택 이행: §8 종합절 판독 가드 — 직전 세션 병합본 부재 시 ENOENT 크래시를
+//   '병합본 부재' 출력 1행으로 전환(§6 메인 회의록 부재 가드[큐 #32]와 정합).
 // 이전 REST 측정값은 runtime/state/ops-daily.json(gitignore)에 보관해 무변동/변동을 판정한다.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -288,6 +294,12 @@ if (ahDates.length) {
 // 큐 #169(2026-12-14): 오염 조건 추가 — '원문 대비 축소'. 병합본 서브섹션 비공란 행 수가 원문(부서·개인
 // 파일 중 최대)의 절반 미만이면 본문 탈락으로 본다. 3행을 넘는 세션 절단 파편이 #129 문턱(3행 미만+
 // 미인용)을 지나친 경우 대상. 행수가 보존된 재기술 요약본(12/10 §박빌드 사례)은 탐지 밖 — 이행 기록 참조.
+// 큐 #188(2026-12-24): 감지 결함(공란·오염·축소)에 '치환 재료' 병기 — 서브섹션별 ① 원문 파일 경로
+// ② 원문 비공란 행수 ③ 병합본 비공란 행수. 치유(원문 전사 편입·치환)는 전부 수동이라 치유 세션마다
+// 원문 탐색·행수 검증 실측을 반복한다(#188 안건문 근거 — 12/15~12/18 기록관 세션 실적 절반 이상이
+// 과거 분 치유 소모). 결함 키 문자열(스냅숏 sec6Defects 대조 키)은 불변 — 재료는 별도 맵(mat6)으로
+// 출력에만 병기해 경과 추적 연속성을 보존한다.
+const mat6 = {};
 const sec6Scan = (d) => {
   const defects = [];
   const day = seen[d];
@@ -303,6 +315,7 @@ const sec6Scan = (d) => {
       .split(/\r?\n/).filter(l => /^## [^\s(（:：]/.test(l))
       .map(l => l.slice(3).split(/\s*[(:：]/)[0].trim()).filter(n => n)));
   const srcRows = {};
+  const srcSlug = {}; // 큐 #188: 행수 최대값을 제공한 원문 슬러그(치환 재료 경로)
   for (const s of day.slugs) {
     const one = {};
     let h2 = null;
@@ -310,14 +323,23 @@ const sec6Scan = (d) => {
       if (/^## [^\s(（:：]/.test(l)) h2 = l.slice(3).split(/\s*[(:：]/)[0].trim();
       else if (h2 && l.trim()) one[h2] = (one[h2] || 0) + 1;
     }
-    for (const [n2, r2] of Object.entries(one)) srcRows[n2] = Math.max(srcRows[n2] || 0, r2);
+    for (const [n2, r2] of Object.entries(one)) {
+      if ((srcRows[n2] || 0) < r2) { srcRows[n2] = r2; srcSlug[n2] = s; }
+    }
   }
   for (const n of filed) {
-    if (!body[n]) defects.push(`${n} 공란(원문 존재)`);
-    else if (body[n] < 3 && !/원문 제출|원문 편입|원본\s*`/.test(raw[n] || ''))
+    // 큐 #188: 치환 재료 — 치유(전사 편입·치환) 대상 3류(공란·미인용·축소)만 병기. 역방향(원문 부재—
+    // 승격 몫)·뼈대 잔존(당사자 보완 몫)은 치유 경로가 달라 재료 대상 아니다(안건문 범위).
+    const mat = () => `원문 ${d}-standup-${srcSlug[n]}.md·비공란 ${srcRows[n] || 0}행 ↔ 병합본 ${body[n] || 0}행`;
+    if (!body[n]) { defects.push(`${n} 공란(원문 존재)`); mat6[`${d} ${n} 공란(원문 존재)`] = mat(); }
+    else if (body[n] < 3 && !/원문 제출|원문 편입|원본\s*`/.test(raw[n] || '')) {
       defects.push(`${n} 오염 의심(원문 존재·병합본 미인용)`);
-    else if (srcRows[n] >= 6 && body[n] * 2 < srcRows[n])
+      mat6[`${d} ${n} 오염 의심(원문 존재·병합본 미인용)`] = mat();
+    }
+    else if (srcRows[n] >= 6 && body[n] * 2 < srcRows[n]) {
       defects.push(`${n} 오염 의심(원문 대비 축소·원문 ${srcRows[n]}행↔병합본 ${body[n]}행)`);
+      mat6[`${d} ${n} 오염 의심(원문 대비 축소·원문 ${srcRows[n]}행↔병합본 ${body[n]}행)`] = mat();
+    }
   }
   for (const n of STAFF) if (heads.has(n) && !filed.has(n)) defects.push(`${n} 역방향(병합본 기재·원문 부재)`);
   // 큐 #166(2026-12-15): 뼈대 신설 annotation(가이드 §3 14번 — 큐 #152)이 있는 섹션 파일의
@@ -366,9 +388,11 @@ const addBiz2 = (from) => {
 const kept6 = { ...found6, ...still6 };
 const disp6 = (entries) => entries.map(([k, v]) => {
   const dl = addBiz2(v);
+  // 큐 #188(2026-12-24): 치환 재료 병기 — 키는 그대로 두고 재료만 뒤에 붙인다(스냅숏 키 불변).
+  const m6 = mat6[k] ? `·치환 재료: ${mat6[k]}(큐 #188)` : '';
   return ktoday > dl
-    ? `${k}(기한 초과 — 해소 기한 ${dl}·종합자 블로커칸 상승 대상)`
-    : `${k}(${v === ktoday ? '금일 발견' : `미해소 경과 ${Math.round((Date.parse(`${ktoday}T00:00:00Z`) - Date.parse(`${v}T00:00:00Z`)) / 86400e3)}일`}·해소 기한 ${dl})`;
+    ? `${k}(기한 초과 — 해소 기한 ${dl}·종합자 블로커칸 상승 대상)${m6}`
+    : `${k}(${v === ktoday ? '금일 발견' : `미해소 경과 ${Math.round((Date.parse(`${ktoday}T00:00:00Z`) - Date.parse(`${v}T00:00:00Z`)) / 86400e3)}일`}·해소 기한 ${dl})${m6}`;
 });
 const over6 = Object.values(kept6).filter(v => ktoday > addBiz2(v)).length;
 const trackNote = (!win5.length && !Object.keys(kept6).length)
@@ -404,10 +428,16 @@ if (openList) {
 // #84: 직전 세션 병합본 '## 종합' 절에 오류(401 등)가 남아 있으면 종합 불능으로 보고하고 판정 기한
 // (제출일+48시간) 도래 무판정 큐를 나열한다(운영 규칙 3 재실측 근거 — 수동 대조는 §5와 동일 몫).
 // #85: 배정 정본(assignments.md 상단 표) 활성 행 담당 ↔ 열린 이슈 assignee('담당:없음' 표기) 대조.
-const summSec = sdates.length
-  ? (fs.readFileSync(path.join(mins, `${sdates.at(-1)}-standup.md`), 'utf8').split('## 종합')[1] || '')
-  : '';
-const summErr = /실패|401/.test(summSec);
+// 큐 #206(2026-12-24): §8 종합절 판독 가드 — 직전 세션 병합본 부재 시 readFileSync ENOENT로 스크립트
+// 전체가 크래시해 §5·§6·§8 전체 출력이 소실된다(12-23분 병합본 부재 상태 금일 실행 재현 — Node v22
+// ENOENT, 크래시 지점 본 줄). §6 '메인 회의록 부재'(큐 #32 가드)와 동일하게 부재를 출력 1행으로만
+// 알린다 — 감지 장치가 감지 대상 부재 확인 없이 읽어 정작 감지가 필요한 날(종합 절 실패 익일)에
+// 침묵하는 구조 제거.
+const summMissing = sdates.length && !fs.existsSync(path.join(mins, `${sdates.at(-1)}-standup.md`));
+const summSec = (!sdates.length || summMissing)
+  ? ''
+  : (fs.readFileSync(path.join(mins, `${sdates.at(-1)}-standup.md`), 'utf8').split('## 종합')[1] || '');
+const summErr = summMissing ? null : /실패|401/.test(summSec);
 const props = fs.readFileSync(path.join(ROOT, 'org/proposals.md'), 'utf8');
 const dueQ = [];
 // 큐 #126(2026-12-02): 상정 목록 정본화 — 태그 나열 행 번호에 제출자·기한 경과일(최고 경과일 우선순위 근거)을
@@ -483,7 +513,7 @@ const goneNote = !prevDueQ ? '§8 무판정 감소분 스냅숏 기준 없음(�
   : goneDue.length ? `§8 무판정 감소분 ${goneDue.length}건 해소 사유: ${goneDue.map(goneWhy).join(' · ')}(큐 #191④)`
   : '§8 무판정 감소분 0건(직전 실행 대비 — 큐 #191④)';
 const synthNote = (sdates.length ? `직전 종합절(${sdates.at(-1)}) ` : '직전 종합절 부재 ')
-  + (summErr ? '오류 감지 — 종합 불능' : '오류 없음')
+  + (summMissing ? '병합본 부재 — 종합 절 미실행(큐 #206 가드)' : summErr ? '오류 감지 — 종합 불능' : '오류 없음')
   + `, ` + cmp(`판정 기한 도래 무판정 큐`, dueQ, 'dueQ')
   + `, ${goneNote}`
   + `, ` + cmp(`기한 미도래 무판정 큐`, pendQ, 'pendQ')
@@ -694,6 +724,57 @@ else {
     : `마찰보고 예고 처방 미접수 0건(${rd} 보고 기준 — 큐 #98)`;
 }
 
+// ---- 8c. org 공유 표 행 정합성 감지 (org/assignments.md·org/proposals.md 큐 #189, 2026-12-24) ----
+// 배정표 #157행 파손(선두부 절단·후단 #159행 결합 — 유입 32ed89e·12/17 복구 6a53916)이 감지 장치
+// 밖에서 발생했다(발견은 이빌드 12/16 근거칸 우연 보고 — 발생~발견 1일 구간 정본 오인). §6 스캔 범위는
+// meetings/minutes뿐이라 org/ 공유 표의 부분 절단·행 결합은 발생 시각·발견 계기 모두 알 수 없다.
+// 검사 3종: ① 행두 번호 중복(표 블록 내 동일 번호 2행 — 복제·행 결합 패턴. 동시 세션 재부번 경합
+// 실측 사례) ② 직전 커밋 대비 행두 번호 소실(절단·행 소실 의심 — 폐번·재부번 공석은 HEAD에도 없어
+// 소실로 검출되지 않는다. 행 삭제가 아니라 폐번 표기 관행 덕분에 오탐 없음) ③ 표 행 열 수 불일치
+// (헤더 열 수와 다른 데이터 행 — 결합·절단 패턴. 행두 번호 없는 표[배정·검증 대기 표]의 유일 검사).
+// 불일치 행은 직전 커밋(HEAD) 대비 drift(신규/만성)를 병기한다 — 발생 시각 추정(#157 재발 방지).
+const rowNumOf = (l) => (l.match(/^\|\s*#?([a-z]*-?\d+)\s*\|/) || [])[1];
+const rowBlocksOf = (txt) => {
+  const blocks = []; let b = null;
+  for (const l of (txt || '').split(/\r?\n/)) {
+    if (!l.startsWith('|')) { if (b) { blocks.push(b); b = null; } continue; }
+    b ??= { width: 0, rows: [] };
+    b.rows.push({ l, n: l.split('|').length });
+  }
+  if (b) blocks.push(b);
+  for (const bk of blocks) bk.width = bk.rows[0] ? bk.rows[0].n : 0;
+  return blocks;
+};
+const rowIssues = [];
+for (const file of ['org/assignments.md', 'org/proposals.md']) {
+  const cur = fs.readFileSync(path.join(ROOT, file), 'utf8');
+  let headTxt = null;
+  try {
+    headTxt = execSync(`git show HEAD:${file}`, { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'] });
+  } catch { /* HEAD 판독 불능(초기 클론 직후 등) — drift 미병기로만 동작 */ }
+  const headLines = new Set((headTxt || '').split(/\r?\n/));
+  const drift = (l) => headTxt === null ? 'drift 미병기' : (headLines.has(l) ? '만성(직전 커밋에도 존재)' : '신규(직전 커밋 대비 변동)');
+  for (const bk of rowBlocksOf(cur)) {
+    const seenNum = new Map();
+    for (const r of bk.rows.slice(2)) { // 헤더·구분자 행 제외
+      const num = rowNumOf(r.l);
+      if (num) {
+        seenNum.set(num, (seenNum.get(num) || 0) + 1);
+        if (seenNum.get(num) === 2)
+          rowIssues.push(`${file} #${num} 행두 번호 중복(${drift(r.l)})`);
+      }
+      if (r.n !== bk.width)
+        rowIssues.push(`${file} 열 수 ${r.n - bk.width > 0 ? '+' : ''}${r.n - bk.width} 불일치(${drift(r.l)} — ${r.l.slice(0, 36)}…)`);
+    }
+  }
+  if (headTxt !== null) {
+    const curNums = new Set(cur.split(/\r?\n/).map(rowNumOf).filter(Boolean));
+    for (const n of new Set((headTxt.split(/\r?\n/).map(rowNumOf)).filter(Boolean)))
+      if (!curNums.has(n)) rowIssues.push(`${file} #${n} 직전 커밋 대비 소실(절단·행 소실 의심 — 폐번·재부번이면 기록 확인)`);
+  }
+}
+const rowNote = `공유 표 행 정합성(assignments·proposals — 큐 #189) 불일치 ${rowIssues.length}건${rowIssues.length ? ` — ${rowIssues.join(' · ')}` : '(중복·소실·열 수 정합)'}`;
+
 // ---- 출력 (일지 묶음 행 실측 근거 양식) + 스냅숏 기록(큐 #99) ----
 fs.writeFileSync(snapFile, JSON.stringify({
   date: ktoday,
@@ -703,4 +784,4 @@ fs.writeFileSync(snapFile, JSON.stringify({
   mismatchReal: openList ? mismatchReal : (prevSnap && Array.isArray(prevSnap.mismatchReal) ? prevSnap.mismatchReal : []),
   pubPremise, // 큐 #140①: 발행 대기 전제 3종(무변동 판정용 — 문자열 순서 고정)
 }));
-console.log(`${stamp} 실측: inbox/pending ${inboxNote}, ${commitNote}, console-input.md 붙여넣기 칸 ${consoleNote}, ${restNote}, ${waitNote}, ${freshNote}, ${badNote}, ${standupNote}, ${weeklyNote}, ${trackNote}, ${dumpNote}, ${synthNote}, ${rule3Note}, ${deferNote}, ${setNote}, ${lostNote}, ${assignNote}, ${premiseNote}, ${pubNote}, ${promiseNote}`);
+console.log(`${stamp} 실측: inbox/pending ${inboxNote}, ${commitNote}, console-input.md 붙여넣기 칸 ${consoleNote}, ${restNote}, ${waitNote}, ${freshNote}, ${badNote}, ${standupNote}, ${weeklyNote}, ${trackNote}, ${dumpNote}, ${synthNote}, ${rule3Note}, ${deferNote}, ${setNote}, ${lostNote}, ${assignNote}, ${rowNote}, ${premiseNote}, ${pubNote}, ${promiseNote}`);
