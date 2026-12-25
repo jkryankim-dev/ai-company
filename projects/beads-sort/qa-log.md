@@ -192,3 +192,26 @@ APP_REPO 확보 후 별건.
 - 제출(10/19)부터 판정(10/21)까지 2일 공전 — 큐 #23 구현-규격과 동일 사유(실행 흔적 없는 착수 선언, 10/20).
 
 리스크: main 미병합 상태가 지속되면 이 프롬프트 지시는 실제 종합 세션에 반영되지 않는다. 병합·재기동은 대표 전용 대기 목록에 계속 유지.
+
+## 큐 #200 — 미병합 QA 통과 2팁 사후 재검증 (e02e4b5 #5-스크립트·88c03c6 큐 #23 구현-병합)
+
+**검증자/날짜/판정**: 이빌드 / 2026-12-25 / 통과(재검증 — 원 판정 2건 유효 유지)
+
+근거:
+- 범위: 큐 #200 이행(자체 채택 2026-12-25, 이빌드 — org/proposals.md 판정칸) — 승인 대기 중 2팁의
+  승인 도래 시 즉반영 전제 재확인. 병합·재기동 승인(approvals #14)은 별건 대표 전용 대기.
+- main 최신 HEAD 대조(HEAD e2b2101, 2026-12-24 09:19:23 커밋 — git log 실측): 2팁 전부 unmerged
+  (git merge-base --is-ancestor 음성 2건). tip 변경분의 main 우회 반경로 부재 실측 — main
+  runtime/meeting.mjs에 '부서별 섹션 파일' 지시 0회(grep)·main projects/beads-sort/pr-5-verify-script.md
+  부재(ls) — approvals #14 반영 순서 ②·③위 스택 전제 유지.
+- 관련 테스트 재실행(임시 워크트리 detached 체크아웃 2곳 — 검증 한정, 타인 브랜치·워크트리 수정 없음):
+  - e02e4b5(/tmp/qa200a): `node --test projects/beads-sort/tests/verify-release.test.mjs` **3/3 통과**
+    (가드 exit 2·dry-run 판정·`bash -n` 통과 — 2026-10-12 원판정 출력과 동일 수치). tip 내
+    pr-5-verify-script.md 최상단 검증행(최감사 2026-10-12 통과 — 판정 정본) 잔존 확인.
+  - 88c03c6(/tmp/qa200b): `node --check runtime/meeting.mjs` 통과·
+    `node --test runtime/tests/meeting-section-merge.test.mjs` **3/3 통과**(2026-10-21 원판정과 동일 수치).
+- 경과: 원 판정일 대비 달력일 e02e4b5 74일(10-12→12-25)·88c03c6 65일(10-21→12-25). tip 커밋 무변경·
+  테스트 수치 무변동으로 유효성 유지. 임시 워크트리 2곳 검증 후 제거.
+
+리스크: 재검증은 tip 내용·테스트 유효성 한정 — main 병합 실행 시점의 타 커밋과 병합 충돌 여부는
+병합 몫(대표 전용)의 별건 확인이다.

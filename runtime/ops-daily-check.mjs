@@ -484,6 +484,30 @@ for (const line of props.split(/\r?\n/)) {
   if (!/^([a-z]+-)?\d+$/.test(c[1] || '') || !d || c[6]) continue;
   if (ktoday < d[0]) pendQ.push(`#${c[1]}(기한 ${d[0].slice(5)})`);
 }
+// 큐 #202(2026-12-25, 자체 채택 이행): 검증 대기 '초과 — 미발신' 라벨의 발신 기한(판정일+2영업일 —
+// 종점 무세션 시 차기 세션 종점 연장, #121 준용) 경과 행을 제출자와 함께 나열한다 — #36 이행 촉진
+// 장치(집계 보고 반복 대비 발신 의무에 기한·감지 부여). 판정일=상태칸 선행 날짜, 제출자=#203 라벨
+// 병기(신규 판정분부터) 추출 — 미병기 행은 '미기재'로 나열(기존 행 수정 없음, #191③ 어휘 매핑 방식).
+const unNotified = [];
+for (const line of waitTable) {
+  const c = line.split('|').map(s => s.trim());
+  // 어휘 매핑(#191③ 준용 — 기존 행 수정 없음): '초과 — 미발신'·'초과 — 발신 대기' 변형 전부 미발신 상태로 본다.
+  if (c.length < 5 || !/초과 — (?:미발신|발신 대기)/.test(c[4] || '')) continue;
+  const pd = (c[4].match(/\d{4}-\d{2}-\d{2}/) || [])[0];
+  const label = (c[1] || '').length > 24 ? `${c[1].slice(0, 24)}…` : (c[1] || '');
+  if (!pd) { unNotified.push(`${label}(판정일 미기재 — 수동 확인)`); continue; }
+  let t = Date.parse(`${pd}T00:00:00Z`), n = 0; // 판정일+2영업일(주말 제외), 종점 주말 시 차기 세션 연장
+  while (n < 2) { t += 86400e3; const w = new Date(t).getUTCDay(); if (w !== 0 && w !== 6) n += 1; }
+  while ([0, 6].includes(new Date(t).getUTCDay())) t += 86400e3;
+  const dl = new Date(t).toISOString().slice(0, 10);
+  if (ktoday > dl) {
+    // 제출자명은 #203 라벨 병기분만 인정 — 기존 서식 문구('제출자 블로커칸 발신 대기' 등)는 오탐 제거.
+    let sub = (c[4].match(/초과 — (?:미발신|발신 대기)\(제출자\s*([^,·)]+)/) || [])[1] || '';
+    if (/블로커칸|발신|대기|몫/.test(sub)) sub = '';
+    sub = sub || '미기재(#203 신규분부터 병기)';
+    unNotified.push(`${label}(제출자 ${sub}·기한 ${dl.slice(5)} 경과)`);
+  }
+}
 // 큐 #97②(2026-11-23): approvals #14 상주 표기 '직전 재상신 실행일'(#97①) 경과 탐지 — 주 1회
 // 규정(7일) 초과 시 1행. 표기 부재도 1행으로 드러낸다(원천 결측 감지 — ops-env.md §4 '0건=경로 의심' 준용).
 const rm = fs.readFileSync(path.join(ROOT, 'org/approvals.md'), 'utf8')
@@ -517,6 +541,7 @@ const synthNote = (sdates.length ? `직전 종합절(${sdates.at(-1)}) ` : '직�
   + `, ` + cmp(`판정 기한 도래 무판정 큐`, dueQ, 'dueQ')
   + `, ${goneNote}`
   + `, ` + cmp(`기한 미도래 무판정 큐`, pendQ, 'pendQ')
+  + `, ` + cmp(`검증 대기 #36 미발신 발신 기한 경과`, unNotified, 'unNotified')
   + `, ${resentNote}`;
 // 큐 #108①(2026-11-25): '규칙 3 요건 성립(기한 경과+판정칸 공란)' 태그 — dueQ 집합을 자체 채택
 // 발동 요건 관점으로 상시 노출한다(종합절 오류 유무와 무관 — #84는 오류 감지 조건부 나열).
@@ -563,8 +588,15 @@ const implLogNums = new Set();
 for (const line of props.split(/\r?\n/)) {
   if (!/^(?:- \d{4}-\d{2}-\d{2}:|갱신: )/.test(line)) continue;
   if (!/채택|이행|완료|집행/.test(line)) continue; // 큐 #143②: 이행 문언 행만 인정
-  for (const m of line.matchAll(/#(\d+)(?:~#?(\d+))?/g)) {
-    for (let i = Number(m[1]); i <= Number(m[2] ?? m[1]); i += 1) implLogNums.add(String(i));
+  // 큐 #77 전제(연관 매처, 2026-12-25): 번호 인식에 부서 prefix행(#lib-3 등) 포함 — 범위(#N~#M)
+  // 확장은 양단 prefix 일치(무prefix 포함) 시 숫자부만, 상이 prefix는 양단 등록으로 확장 안 함.
+  // 무prefix 범위는 기존 산식과 동일 결과(무회귀 — 실물 2026-12-25 실행 대조).
+  for (const m of line.matchAll(/#((?:[a-z]+-)?\d+)(?:~#?((?:[a-z]+-)?\d+))?/g)) {
+    const p1 = (m[1].match(/^[a-z]+-/) || [''])[0];
+    const p2 = m[2] ? (m[2].match(/^[a-z]+-/) || [''])[0] : p1;
+    if (m[2] && p1 === p2) {
+      for (let i = Number(m[1].slice(p1.length)); i <= Number(m[2].slice(p2.length)); i += 1) implLogNums.add(p1 + i);
+    } else { implLogNums.add(m[1]); if (m[2]) implLogNums.add(m[2]); }
   }
 }
 const brokenSet = [];
@@ -574,7 +606,9 @@ const brokenSet = [];
 // 신용으로 집계되는 한계 남음(감지는 편입칸·배정표 조건이 보완). 운용: 감시 출력의 진단 번호 목록은
 // '#' 없이 기재한다(기록이 감시를 무력화하지 않게).
 const asgNums = new Set();
-for (const m of asgRows.matchAll(/큐\s*(#\d+(?:\s*[·~]\s*#\d+)*)/g))
+// 큐 #77 전제(연관 매처, 2026-12-25): '큐 #N' 인접 목록에 부서 prefix형(#lib-3) 포함 — 인용은 기존
+// 관행대로 '#' 요건 유지(무prefix 행은 기존 매칭과 동일 결과 — 무회귀, 실물 2026-12-25 실행 대조).
+for (const m of asgRows.matchAll(/큐\s*#((?:[a-z]+-)?\d+(?:\s*[·~]\s*#(?:[a-z]+-)?\d+)*)/g))
   for (const t of m[1].split(/[·~]/)) asgNums.add(t.trim().replace('#', ''));
 for (const line of props.split(/\r?\n/)) {
   const c = line.split('|').map(s => s.trim());
@@ -594,9 +628,12 @@ for (const line of asg.split(/\r?\n/)) {
   if (!dm) continue;
   const days = Math.round((Date.parse(`${ktoday}T00:00:00Z`) - Date.parse(`${dm[1]}T00:00:00Z`)) / 86400e3);
   if (days < 0 || days > 7 || !line.includes('행 신설')) continue;
-  const nums = [...line.matchAll(/큐\s*(#\d+(?:\s*[·~]\s*#\d+)*)/g)]
+  const nums = [...line.matchAll(/큐\s*#((?:[a-z]+-)?\d+(?:\s*[·~]\s*#(?:[a-z]+-)?\d+)*)/g)] // 큐 #77 전제: 부서 prefix형 포함
     .flatMap(m => m[1].split(/[·~]/)).map(s => s.trim().replace('#', ''));
-  for (const n of nums) if (!new RegExp(`#${n}(?![0-9])`).test(asgRows)) lostRows.push(`#${n}`);
+  // 큐 #77 전제: 표 부재 검사식도 prefix 행번호(문자 포함)에 맞춘다 — prefix형은 '#' 생략 인용도
+  // 표 행(행두 칸)에 존재하면 통과, 무prefix는 기존 '#필수' 요건 유지(무회귀).
+  for (const n of nums)
+    if (!new RegExp(`${/[a-z]/.test(n) ? '#?' : '#'}${n}(?![0-9])`).test(asgRows)) lostRows.push(`#${n}`);
 }
 const lostNote = lostRows.length
   ? `갱신 로그 '행 신설'↔배정 표 행 부재 ${lostRows.length}건(${lostRows.join('·')})(큐 #122②)`
