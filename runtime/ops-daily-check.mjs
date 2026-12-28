@@ -416,12 +416,14 @@ const trackNote = (!win5.length && !Object.keys(kept6).length)
 let failNote = '직전 세션 ✗ 실패 직원 점검 불가(scheduler.log 부재 — 큐 #210)';
 try {
   const slog = fs.readFileSync(path.join(ROOT, 'runtime/logs/scheduler.log'), 'utf8').split(/\r?\n/);
-  const ends = slog.map((l, i) => [/^◀ /.test(l), i]).filter(([m]) => m).map(([, i]) => i);
+  // 정정(2026-12-28 주간 전사회의 세션 실측): 로그행은 전부 '[시각] ' 접두 형식이라 ^ 앵커가 미매칭,
+  // '블록 부재' 폴백만 출력됐다 — 접두를 선택형으로 허용해 재실측(09:00 스탠드업 블록 ✗ 오운영 429 노출 확인).
+  const ends = slog.map((l, i) => [/^(?:\[[^\]]*\]\s*)?◀ /.test(l), i]).filter(([m]) => m).map(([, i]) => i);
   const lastEnd = ends.at(-1);
   if (lastEnd !== undefined) {
-    const st = slog.map((l, i) => [/^▶ /.test(l), i]).filter(([m]) => m).map(([, i]) => i)
+    const st = slog.map((l, i) => [/^(?:\[[^\]]*\]\s*)?▶ /.test(l), i]).filter(([m]) => m).map(([, i]) => i)
       .filter(i => i < lastEnd).at(-1);
-    const kind = (slog[st] || '').match(/^▶ (.+?) 실행/)?.[1] || '세션';
+    const kind = (slog[st] || '').match(/▶ (.+?) 실행/)?.[1] || '세션';
     const fails = [];
     for (const l of slog.slice(st, lastEnd)) {
       const m = l.match(/✗ (.+?) 실패: /);
@@ -456,19 +458,30 @@ try {
   if (!meet195) origNote = '직전 정기 회의 블록 부재(큐 #195)';
   else {
     const d195 = (meet195.lines.find(l => /시작 \(\d{4}-\d{2}-\d{2}\)/.test(l)) || '').match(/시작 \((\d{4}-\d{2}-\d{2})\)/)?.[1] || '';
-    const kind195 = meet195.kind.includes('회고') ? '마찰보고' : '주간결과';
-    const oks195 = [], bads195 = [];
-    for (const l of meet195.lines) {
-      const m = l.match(/✓ (.+?) \(/);
-      if (!m) continue;
-      const fp195 = path.join(ROOT, 'meetings/minutes', `${d195}-${kind195}-${m[1]}.md`);
-      if (!fs.existsSync(fp195)) bads195.push(`${m[1]}(원문 부재)`);
-      else if (fs.readFileSync(fp195, 'utf8').includes('작성 중')) bads195.push(`${m[1]}(뼈대 잔존 — '작성 중')`);
-      else oks195.push(m[1]);
+    if (!d195) origNote = '직전 정기 회의 날짜 판독 불가(큐 #195)';
+    else {
+      const kind195 = meet195.kind.includes('회고') ? '마찰보고' : '주간결과';
+      // 뼈대 잔존 판별: 행 전체가 '작성 중'·'〔작성 중〕'인 경우(마찰보고 뼈대 실물 — 12-25 이빌드분)와
+      // 필드 라벨(어제/오늘/블로커/근거)의 값이 곧바로 '작성 중'으로 시작하는 경우(섹션 뼈대 — 12-28
+      // pm·librarian분). 완결본 본문의 '작성 중' 인용(12-25 박빌드·오운영·김기획 근거 인용문)은 오탐
+      // 제외 — 라벨 직후 아닌 문장 중간 등장은 잡지 않는다.
+      const bone195 = (t) => t.split(/\r?\n/).some(l => {
+        const s = l.trim();
+        return /^(작성 중|〔작성 중〕)$/.test(s) || /^(어제|오늘|블로커|근거):[\s〔\[]*작성 중/.test(s);
+      });
+      const oks195 = [], bads195 = [];
+      for (const l of meet195.lines) {
+        const m = l.match(/✓ (.+?) \(/);
+        if (!m) continue;
+        const fp195 = path.join(ROOT, 'meetings/minutes', `${d195}-${kind195}-${m[1]}.md`);
+        if (!fs.existsSync(fp195)) bads195.push(`${m[1]}(원문 부재)`);
+        else if (bone195(fs.readFileSync(fp195, 'utf8'))) bads195.push(`${m[1]}(뼈대 잔존 — '작성 중')`);
+        else oks195.push(m[1]);
+      }
+      const fails195 = [...new Set(meet195.lines.map(l => l.match(/✗ (.+?) 실패/)?.[1]).filter(Boolean))];
+      origNote = `직전 정기 회의(${meet195.kind} ${d195}) ✓종료 ${oks195.length + bads195.length}인 원문 점검 — 잔여 ${bads195.length}건${bads195.length ? `: ${bads195.join('·')}` : '(전원 원문 완결)'}`
+        + (fails195.length ? ` · ✗종료 ${fails195.length}건 #175 소급 절차 대상: ${fails195.join('·')}` : '') + '(큐 #195)';
     }
-    const fails195 = [...new Set(meet195.lines.map(l => l.match(/✗ (.+?) 실패/)?.[1]).filter(Boolean))];
-    origNote = `직전 정기 회의(${meet195.kind} ${d195}) ✓종료 ${oks195.length + bads195.length}인 원문 점검 — 잔여 ${bads195.length}건${bads195.length ? `: ${bads195.join('·')}` : '(전원 원문 완결)'}`
-      + (fails195.length ? ` · ✗종료 ${fails195.length}건 #175 소급 절차 대상: ${fails195.join('·')}` : '') + '(큐 #195)';
   }
 } catch { /* 부재 시 기본 문구 유지 */ }
 
