@@ -42,6 +42,9 @@
 //   행두 번호 중복·직전 커밋 대비 소실·열 수 불일치(불일치 시 drift 병기).
 // 2026-12-24 큐 #206 자체 채택 이행: §8 종합절 판독 가드 — 직전 세션 병합본 부재 시 ENOENT 크래시를
 //   '병합본 부재' 출력 1행으로 전환(§6 메인 회의록 부재 가드[큐 #32]와 정합).
+// 2026-12-28 큐 #195 자체 채택 이행: §6 직전 정기 회의(스프린트 회고·주간 전사회의) 원문 파일 존재
+//   감지 — 완결 블록 ✓종료 직원의 당일 원문(회고=마찰보고-이름·전사회의=주간결과-이름) 부재·뼈대
+//   잔존('작성 중' 포함) 행을 나열하고 ✗종료분은 #175 소급 절차 대상으로 별도 표기한다.
 // 이전 REST 측정값은 runtime/state/ops-daily.json(gitignore)에 보관해 무변동/변동을 판정한다.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -431,6 +434,42 @@ try {
     }
     failNote = `직전 완결 세션(${kind}) ✗ 최종 실패 ${fails.length}건${fails.length ? ` — ${fails.join('·')}` : '(없음 — §6 소실 의심 명단은 미제출·결석 계열)'}(큐 #210 — 세션 실패는 §6 미제출·결석과 구분)`;
   } else failNote = '직전 완결 세션 블록 부재(큐 #210)';
+} catch { /* 부재 시 기본 문구 유지 */ }
+
+// 큐 #195(2026-12-28): §6 직전 정기 회의 원문 파일 존재 감지 — 직전 완결 정기 회의(스프린트 회고·
+// 주간 전사회의) 블록에서 ✓로 종료한 직원의 당일 원문(회고=마찰보고-이름·전사회의=주간결과-이름)을
+// 점검해 부재·뼈대 잔존('작성 중' 포함) 행을 나열한다. ✗종료분은 #175 소급 절차 대상으로 별도 표기.
+// 근거: 12/18 17시 회고 ✓종료 2인(김기획·서카피) 중 원문 완결 0(파일 부재·뼈대 9행 잔존) — 이탈이
+// 아니라 이탈 무감지가 상시 구조(직전 회고 12/11은 ✓6=원문6 정합). 행두 앵커(^◀·^▶)는 타임스탬프
+// '[N시…]' 행에서 미매치하므로 '] ◀'·'] ▶' 중간 앵커로 블록을 판독한다(#210 구현분과 독립).
+let origNote = '직전 정기 회의 원문 점검 불가(scheduler.log 부재 — 큐 #195)';
+try {
+  const blocks195 = [];
+  let cur195 = null;
+  for (const l of fs.readFileSync(path.join(ROOT, 'runtime/logs/scheduler.log'), 'utf8').split(/\r?\n/)) {
+    const o = l.match(/\] ▶ (.+?) 실행/);
+    if (o) { cur195 = { kind: o[1], lines: [] }; continue; }
+    if (/\] ◀ /.test(l)) { if (cur195) { cur195.lines.push(l); blocks195.push(cur195); } cur195 = null; continue; }
+    if (cur195) cur195.lines.push(l);
+  }
+  const meet195 = blocks195.reverse().find(b => /회고|전사회의/.test(b.kind));
+  if (!meet195) origNote = '직전 정기 회의 블록 부재(큐 #195)';
+  else {
+    const d195 = (meet195.lines.find(l => /시작 \(\d{4}-\d{2}-\d{2}\)/.test(l)) || '').match(/시작 \((\d{4}-\d{2}-\d{2})\)/)?.[1] || '';
+    const kind195 = meet195.kind.includes('회고') ? '마찰보고' : '주간결과';
+    const oks195 = [], bads195 = [];
+    for (const l of meet195.lines) {
+      const m = l.match(/✓ (.+?) \(/);
+      if (!m) continue;
+      const fp195 = path.join(ROOT, 'meetings/minutes', `${d195}-${kind195}-${m[1]}.md`);
+      if (!fs.existsSync(fp195)) bads195.push(`${m[1]}(원문 부재)`);
+      else if (fs.readFileSync(fp195, 'utf8').includes('작성 중')) bads195.push(`${m[1]}(뼈대 잔존 — '작성 중')`);
+      else oks195.push(m[1]);
+    }
+    const fails195 = [...new Set(meet195.lines.map(l => l.match(/✗ (.+?) 실패/)?.[1]).filter(Boolean))];
+    origNote = `직전 정기 회의(${meet195.kind} ${d195}) ✓종료 ${oks195.length + bads195.length}인 원문 점검 — 잔여 ${bads195.length}건${bads195.length ? `: ${bads195.join('·')}` : '(전원 원문 완결)'}`
+      + (fails195.length ? ` · ✗종료 ${fails195.length}건 #175 소급 절차 대상: ${fails195.join('·')}` : '') + '(큐 #195)';
+  }
 } catch { /* 부재 시 기본 문구 유지 */ }
 
 // ---- 7. 열린 이슈 전문 덤프 (org/issues-open.md — 큐 #81②, 2026-11-18) ----
@@ -852,4 +891,4 @@ fs.writeFileSync(snapFile, JSON.stringify({
   mismatchReal: openList ? mismatchReal : (prevSnap && Array.isArray(prevSnap.mismatchReal) ? prevSnap.mismatchReal : []),
   pubPremise, // 큐 #140①: 발행 대기 전제 3종(무변동 판정용 — 문자열 순서 고정)
 }));
-console.log(`${stamp} 실측: inbox/pending ${inboxNote}, ${commitNote}, console-input.md 붙여넣기 칸 ${consoleNote}, ${restNote}, ${waitNote}, ${freshNote}, ${badNote}, ${standupNote}, ${weeklyNote}, ${trackNote}, ${dumpNote}, ${synthNote}, ${rule3Note}, ${deferNote}, ${setNote}, ${lostNote}, ${failNote}, ${assignNote}, ${rowNote}, ${premiseNote}, ${pubNote}, ${promiseNote}`);
+console.log(`${stamp} 실측: inbox/pending ${inboxNote}, ${commitNote}, console-input.md 붙여넣기 칸 ${consoleNote}, ${restNote}, ${waitNote}, ${freshNote}, ${badNote}, ${standupNote}, ${weeklyNote}, ${trackNote}, ${dumpNote}, ${synthNote}, ${rule3Note}, ${deferNote}, ${setNote}, ${lostNote}, ${failNote}, ${origNote}, ${assignNote}, ${rowNote}, ${premiseNote}, ${pubNote}, ${promiseNote}`);
