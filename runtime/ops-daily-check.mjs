@@ -349,7 +349,12 @@ const sec6Scan = (d) => {
   // ('뼈대(오늘 칸 작성 중) 저장' 등 근거 인용문) 오탐 제거 — 금일 이행 시 실측 정정.
   for (const s of day.slugs) {
     const txt = fs.readFileSync(path.join(mins, `${d}-standup-${s}.md`), 'utf8');
-    if (!/뼈대\s*선[작행]|§3 14번/.test(txt)) continue;
+    // 큐 #211(2026-12-28): 보조 조건 — annotation 게이트(뼈대 선언/§3 14번 문구)에 걸리지 않는
+    // 파일도 칸 라인 값부 전체가 〔작성 중〕형 괄호 마커면 탐지한다(12-23 박빌드 파편 — 세션 ✓
+    // 종료 후 4칸 마커 잔존·개설 각주 비표준으로 게이트가 거짓이 되어 미탐지. 문장 중간 삽입형
+    // '작성 중' 인용은 값부 전체 마커가 아니라 미매칭 — #166 오탐 변별 유지).
+    if (!/뼈대\s*선[작행]|§3 14번/.test(txt)
+      && !/^(어제|오늘|블로커)\s*:\s*〔[^〕]*작성 중[^〕]*〕\s*$/m.test(txt)) continue;
     let h2 = null; const wip = [];
     for (const l of txt.split(/\r?\n/)) {
       if (/^## [^\s(（:：]/.test(l)) h2 = l.slice(3).split(/\s*[(:：]/)[0].trim();
@@ -401,6 +406,32 @@ const trackNote = (!win5.length && !Object.keys(kept6).length)
     + (Object.keys(found6).length ? ` — ${disp6(Object.entries(found6)).join(' · ')}` : '(창 내 잔여 0 — 전건 해소)')
     + (Object.keys(still6).length ? ` · 창 이탈 미해소 ${Object.keys(still6).length}건 상시 추적 — ${disp6(Object.entries(still6)).join('·')}(큐 #157②)` : '')
     + `·해소 기한 초과 ${over6}건(종합자 블로커칸 상승 대상 — 큐 #157③)`;
+
+// 큐 #210(2026-12-28): 직전 완결 세션 블록(scheduler.log)의 ✗ 최종 실패 직원을 사유 분류와 함께
+// 나열한다 — §6 소실 의심(섹션 미제출·결석)과 병기해 미제출(실행 회피)과 세션 실패(불가항력)를
+// 구분한다(12-24 박빌드 이중 실패가 '결석' 1행으로만 기록된 근거. 스크립트 최초 scheduler.log 판독).
+let failNote = '직전 세션 ✗ 실패 직원 점검 불가(scheduler.log 부재 — 큐 #210)';
+try {
+  const slog = fs.readFileSync(path.join(ROOT, 'runtime/logs/scheduler.log'), 'utf8').split(/\r?\n/);
+  const ends = slog.map((l, i) => [/^◀ /.test(l), i]).filter(([m]) => m).map(([, i]) => i);
+  const lastEnd = ends.at(-1);
+  if (lastEnd !== undefined) {
+    const st = slog.map((l, i) => [/^▶ /.test(l), i]).filter(([m]) => m).map(([, i]) => i)
+      .filter(i => i < lastEnd).at(-1);
+    const kind = (slog[st] || '').match(/^▶ (.+?) 실행/)?.[1] || '세션';
+    const fails = [];
+    for (const l of slog.slice(st, lastEnd)) {
+      const m = l.match(/✗ (.+?) 실패: /);
+      if (!m || fails.some(f => f.startsWith(`${m[1]}(`))) continue;
+      const rest = l.slice(l.indexOf(m[0]) + m[0].length);
+      const why = /429/.test(rest) ? 'z.ai 429' : /401|OAuth/.test(rest) ? '401 OAuth'
+        : /unrecognized_model/.test(rest) ? 'unrecognized_model'
+        : /응답 시간 초과/.test(rest) ? '응답 시간 초과' : '기타';
+      fails.push(`${m[1]}(${why})`);
+    }
+    failNote = `직전 완결 세션(${kind}) ✗ 최종 실패 ${fails.length}건${fails.length ? ` — ${fails.join('·')}` : '(없음 — §6 소실 의심 명단은 미제출·결석 계열)'}(큐 #210 — 세션 실패는 §6 미제출·결석과 구분)`;
+  } else failNote = '직전 완결 세션 블록 부재(큐 #210)';
+} catch { /* 부재 시 기본 문구 유지 */ }
 
 // ---- 7. 열린 이슈 전문 덤프 (org/issues-open.md — 큐 #81②, 2026-11-18) ----
 // 사실 확인 인용용 스냅숏(사규 2·3조 이슈 본문 열람 전제). 배정 정본은 org/assignments.md —
@@ -821,4 +852,4 @@ fs.writeFileSync(snapFile, JSON.stringify({
   mismatchReal: openList ? mismatchReal : (prevSnap && Array.isArray(prevSnap.mismatchReal) ? prevSnap.mismatchReal : []),
   pubPremise, // 큐 #140①: 발행 대기 전제 3종(무변동 판정용 — 문자열 순서 고정)
 }));
-console.log(`${stamp} 실측: inbox/pending ${inboxNote}, ${commitNote}, console-input.md 붙여넣기 칸 ${consoleNote}, ${restNote}, ${waitNote}, ${freshNote}, ${badNote}, ${standupNote}, ${weeklyNote}, ${trackNote}, ${dumpNote}, ${synthNote}, ${rule3Note}, ${deferNote}, ${setNote}, ${lostNote}, ${assignNote}, ${rowNote}, ${premiseNote}, ${pubNote}, ${promiseNote}`);
+console.log(`${stamp} 실측: inbox/pending ${inboxNote}, ${commitNote}, console-input.md 붙여넣기 칸 ${consoleNote}, ${restNote}, ${waitNote}, ${freshNote}, ${badNote}, ${standupNote}, ${weeklyNote}, ${trackNote}, ${dumpNote}, ${synthNote}, ${rule3Note}, ${deferNote}, ${setNote}, ${lostNote}, ${failNote}, ${assignNote}, ${rowNote}, ${premiseNote}, ${pubNote}, ${promiseNote}`);
