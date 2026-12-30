@@ -895,6 +895,31 @@ for (const file of ['org/assignments.md', 'org/proposals.md']) {
 }
 const rowNote = `공유 표 행 정합성(assignments·proposals — 큐 #189) 불일치 ${rowIssues.length}건${rowIssues.length ? ` — ${rowIssues.join(' · ')}` : '(중복·소실·열 수 정합)'}`;
 
+// ---- 8d. 표·갱신 로그 인용 파일 경로 실재 감지 (큐 analyst-1, 2026-12-30) ----
+// 12/28 09:00 파편 — QA 판정행·갱신 로그가 인용한 산출물 2건(12/25 마찰보고·12/28 섹션)이 미착률
+// (주장은 표·로그에 기입, 실물 부재 — #193 대조는 차세션 몫, #195는 정기 회의 원문만 커버). 정본
+// (표·로그)이 인용한 경로를 당일 existsSync 검증해 부재 행을 나열한다. 대상 행: 두 파일의 표 행
+// (| 시작 — 배정표·검증 대기 표·큐 표 판정행)·갱신 로그 행('- 20…'/'갱신:' 시작). 파일명 단독 인용은
+// 오탐이 커서 '디렉터리/파일.확장자' 패턴 일치분만 검사한다.
+const citeMissing = [];
+{
+  const CITE = /[A-Za-z0-9_\/.\-가-힣]+\/[A-Za-z0-9_\/.\-가-힣]+\.(?:md|json|mjs|cjs|kts|txt)/g;
+  const seenCite = new Set();
+  for (const file of ['org/assignments.md', 'org/proposals.md']) {
+    fs.readFileSync(path.join(ROOT, file), 'utf8').split(/\r?\n/).forEach((l, i) => {
+      if (!l.startsWith('|') && !/^갱신[:：]/.test(l) && !/^- 20\d{2}-/.test(l)) return;
+      for (const m of l.match(CITE) || []) {
+        if (m.includes('YYYY-')) continue; // 양식 자리표시자 경로는 실물 인용 아님
+        const k = `${file}:${i + 1}:${m}`;
+        if (seenCite.has(k) || fs.existsSync(path.join(ROOT, m))) continue;
+        seenCite.add(k);
+        citeMissing.push(`${file}:${i + 1} ${m}`);
+      }
+    });
+  }
+}
+const citeNote = `표·로그 인용 경로 실재(큐 analyst-1) 부재 ${citeMissing.length}건${citeMissing.length ? ` — ${citeMissing.slice(0, 6).join(' · ')}${citeMissing.length > 6 ? ' …' : ''}` : ''}`;
+
 // ---- 출력 (일지 묶음 행 실측 근거 양식) + 스냅숏 기록(큐 #99) ----
 fs.writeFileSync(snapFile, JSON.stringify({
   date: ktoday,
@@ -904,4 +929,4 @@ fs.writeFileSync(snapFile, JSON.stringify({
   mismatchReal: openList ? mismatchReal : (prevSnap && Array.isArray(prevSnap.mismatchReal) ? prevSnap.mismatchReal : []),
   pubPremise, // 큐 #140①: 발행 대기 전제 3종(무변동 판정용 — 문자열 순서 고정)
 }));
-console.log(`${stamp} 실측: inbox/pending ${inboxNote}, ${commitNote}, console-input.md 붙여넣기 칸 ${consoleNote}, ${restNote}, ${waitNote}, ${freshNote}, ${badNote}, ${standupNote}, ${weeklyNote}, ${trackNote}, ${dumpNote}, ${synthNote}, ${rule3Note}, ${deferNote}, ${setNote}, ${lostNote}, ${failNote}, ${origNote}, ${assignNote}, ${rowNote}, ${premiseNote}, ${pubNote}, ${promiseNote}`);
+console.log(`${stamp} 실측: inbox/pending ${inboxNote}, ${commitNote}, console-input.md 붙여넣기 칸 ${consoleNote}, ${restNote}, ${waitNote}, ${freshNote}, ${badNote}, ${standupNote}, ${weeklyNote}, ${trackNote}, ${dumpNote}, ${synthNote}, ${rule3Note}, ${deferNote}, ${setNote}, ${lostNote}, ${failNote}, ${origNote}, ${assignNote}, ${rowNote}, ${citeNote}, ${premiseNote}, ${pubNote}, ${promiseNote}`);
