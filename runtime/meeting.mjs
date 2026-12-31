@@ -131,6 +131,7 @@ for (const r of ok) await say(KIND === 'standup' ? '스탠드업' : '전사공�
 // 중단 조건 — 3명 이상 실패하면 종합을 건너뛴다 (쿼터 낭비 방지)
 if (reports.length - ok.length >= 3) {
   await announce('전사공지', `⚠️ ${spec.title} 중단 — 직원 ${reports.length - ok.length}명 응답 실패. 종합 단계를 건너뜁니다.`);
+  log(`중단(부분 성공 ${ok.length}/${reports.length}). 호출 사용량:`, JSON.stringify(usage())); // 큐 analyst-2(2026-12-31): code 1 종료 시에도 ✓ 확정 직원분 실소모를 기록한다(quota-weekly.mjs 파서 확장과 짝 — 미계상 3주 해소)
   process.exit(1);
 }
 

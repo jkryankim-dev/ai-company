@@ -42,8 +42,12 @@ for (const line of lines) {
     continue;
   }
   const c = line.match(/완료\. 호출 사용량: (\{.*\})/);
-  if (c && current) {
-    sessions.push({ ...current, calls: JSON.parse(c[1]) });
+  // 큐 analyst-2(2026-12-31): '중단(부분 성공 k/n). 호출 사용량:' 행(meeting.mjs 중단 조건 블록)도
+  // ✓ 확정 직원분 실소모로 집계한다. 완결(code 0)과 라벨로 구분해 sessions_partial 별도 출력
+  // (마감 규칙 12/18 3양상 — 미계상 양상의 소멸, 종료 code 1·행 부재 세션은 여전히 제외).
+  const d = line.match(/중단\(부분 성공 (\d+)\/(\d+)\)\. 호출 사용량: (\{.*\})/);
+  if ((c || d) && current) {
+    sessions.push({ ...current, partial: !!d, okN: d ? +d[1] : undefined, totalN: d ? +d[2] : undefined, calls: JSON.parse(c ? c[1] : d[3]) });
     current = null;
   }
 }
@@ -79,7 +83,9 @@ console.log(start === wStart || start === wNext
   : `창 불일치(weeks 시작일 ${wStart ?? '확인 불가'}) — 인자 ${start}(큐 #132)`);
 
 console.log(`집계 범위: ${start} ~ ${end} (weekly.json quota 몫 기입 양식)`);
-console.log(`sessions_completed: ${week.length}`);
+console.log(`sessions_completed: ${week.filter((x) => !x.partial).length}`);
+const partials = week.filter((x) => x.partial);
+if (partials.length) console.log(`sessions_partial(부분 성공 — 큐 analyst-2, 실소모 직원별 상세 포함): ${partials.length}건(${partials.map((x) => `${x.date.slice(5)} ${x.okN}/${x.totalN}`).join(' · ')})`);
 console.log(`session_calls_per_employee: ${uniform ? counts[0] : '비균일(상세 참조)'}`);
 console.log(`employees: ${employees}`);
 console.log(`total_calls: ${total}`);

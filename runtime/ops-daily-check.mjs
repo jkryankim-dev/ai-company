@@ -910,6 +910,7 @@ const citeMissing = [];
       if (!l.startsWith('|') && !/^갱신[:：]/.test(l) && !/^- 20\d{2}-/.test(l)) return;
       for (const m of l.match(CITE) || []) {
         if (m.includes('YYYY-')) continue; // 양식 자리표시자 경로는 실물 인용 아님
+        if (m.startsWith('-')) continue; // 명령 플래그 접속 오탐 제외(2026-12-31 보완 — 'git show … --stat/analyst.md'형, 경로는 '-'로 시작하지 않는다)
         const k = `${file}:${i + 1}:${m}`;
         if (seenCite.has(k) || fs.existsSync(path.join(ROOT, m))) continue;
         seenCite.add(k);
